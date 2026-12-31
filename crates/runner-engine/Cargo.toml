@@ -1,0 +1,48 @@
+[package]
+name = "runner-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = ["metal", "mlx"]
+# Native MLX engine. Has an effect on Apple silicon Macs only.
+mlx = ["runner-mlx/mlx"]
+# GPU backends of the GGUF engine. `metal` has an effect on macOS only.
+metal = ["llama-cpp-2/metal"]
+cuda = ["llama-cpp-2/cuda"]
+vulkan = ["llama-cpp-2/vulkan"]
+
+[dependencies]
+async-trait = "0.1.95"
+futures-util = "0.3.34"
+# Exact versions, because `ggml/rpc.rs` speaks the network protocol of the bundled llama.cpp.
+llama-cpp-2 = "=0.1.161"
+llama-cpp-sys-2 = "=0.1.161"
+reqwest = { version = "0.13.6", features = ["stream", "json"] }
+runner-cache = { path = "../runner-cache" }
+runner-hardware = { path = "../runner-hardware" }
+runner-mlx = { path = "../runner-mlx", default-features = false }
+runner-protocol = { path = "../runner-protocol" }
+runner-store = { path = "../runner-store" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+thiserror = "2.0.27"
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-util = "0.7.20"
+tracing = "0.1.45"
+uuid = { version = "1.26.1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["process"] }
+
+[dev-dependencies]
+axum = "0.8.9"
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["full", "test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,1640 @@
+[
+ {
+  "id": "qwen3:0.6b",
+  "name": "Qwen3 0.6B",
+  "family": "qwen3",
+  "tier": "fast",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 596049920,
+  "context_length": 40960,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q8_0",
+    "architecture": "qwen3",
+    "repo": "Qwen/Qwen3-0.6B-GGUF",
+    "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
+    "total_bytes": 639446688,
+    "files": [
+     {
+      "name": "Qwen3-0.6B-Q8_0.gguf",
+      "size": 639446688,
+      "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen3",
+    "repo": "mlx-community/Qwen3-0.6B-4bit",
+    "revision": "73e3e38d981303bc594367cd910ea6eb48349da8",
+    "total_bytes": 351384491,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 873
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 707
+     },
+     {
+      "name": "config.json",
+      "size": 937
+     },
+     {
+      "name": "merges.txt",
+      "size": 1671853
+     },
+     {
+      "name": "model.safetensors",
+      "size": 335450584,
+      "sha256": "392e8d466d56100ada00eb82031fb854297fc9e389b7d303eba3af114e87bce2"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 49731
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 613
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 9706
+     },
+     {
+      "name": "vocab.json",
+      "size": 2776833
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "smollm3:3b",
+  "name": "SmolLM3 3B",
+  "family": "smollm3",
+  "tier": "fast",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 3075098624,
+  "context_length": 65536,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "smollm3",
+    "repo": "ggml-org/SmolLM3-3B-GGUF",
+    "revision": "4965cb60b150737b68a0408c36aeefb65078f894",
+    "total_bytes": 1915305312,
+    "files": [
+     {
+      "name": "SmolLM3-Q4_K_M.gguf",
+      "size": 1915305312,
+      "sha256": "8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "smollm3",
+    "repo": "mlx-community/SmolLM3-3B-4bit",
+    "revision": "d3a7e0594d6642dbcfb7d149bed8b0bdf49f95ce",
+    "total_bytes": 1747379242,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 879
+     },
+     {
+      "name": "chat_template.jinja",
+      "size": 5499
+     },
+     {
+      "name": "config.json",
+      "size": 2394
+     },
+     {
+      "name": "generation_config.json",
+      "size": 182
+     },
+     {
+      "name": "model.safetensors",
+      "size": 1730051993,
+      "sha256": "d501e6193d7eb84e10d3c377007d1fc4b4b2fa08799dd10fa4f6a75033334a70"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 58800
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 289
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 17208819,
+      "sha256": "7b6a500b662a34eb3f0374db856ba4ad7de4c81040571d78dc0d357238930005"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 50387
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "llama3.2:3b",
+  "name": "Llama 3.2 3B Instruct",
+  "family": "llama3",
+  "tier": "fast",
+  "capabilities": {
+   "tools": true,
+   "reasoning": false,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 3212749888,
+  "context_length": 131072,
+  "license": "llama3.2",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "llama",
+    "repo": "bartowski/Llama-3.2-3B-Instruct-GGUF",
+    "revision": "5ab33fa94d1d04e903623ae72c95d1696f09f9e8",
+    "total_bytes": 2019377696,
+    "files": [
+     {
+      "name": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+      "size": 2019377696,
+      "sha256": "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "llama",
+    "repo": "mlx-community/Llama-3.2-3B-Instruct-4bit",
+    "revision": "7f0dc925e0d0afb0322d96f9255cfddf2ba5636e",
+    "total_bytes": 1824824189,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 16295
+     },
+     {
+      "name": "config.json",
+      "size": 1122
+     },
+     {
+      "name": "model.safetensors",
+      "size": 1807496278,
+      "sha256": "d75e1ee0ea653cc5b76191ec934c7c0d568e94d4e47846619f1f4bc715b7b265"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 45720
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 296
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 17209920,
+      "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 54558
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "phi4-mini:3.8b",
+  "name": "Phi-4 Mini Instruct",
+  "family": "phi4",
+  "tier": "fast",
+  "capabilities": {
+   "tools": true,
+   "reasoning": false,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 3836021856,
+  "context_length": 131072,
+  "license": "mit",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "phi3",
+    "repo": "unsloth/Phi-4-mini-instruct-GGUF",
+    "revision": "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80",
+    "total_bytes": 2491874272,
+    "files": [
+     {
+      "name": "Phi-4-mini-instruct-Q4_K_M.gguf",
+      "size": 2491874272,
+      "sha256": "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "phi3",
+    "repo": "mlx-community/Phi-4-mini-instruct-4bit",
+    "revision": "ac1c269cb4222a4e136a3d09edad301056c1f36a",
+    "total_bytes": 2179994378,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 1179
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 249
+     },
+     {
+      "name": "config.json",
+      "size": 3298
+     },
+     {
+      "name": "merges.txt",
+      "size": 2418348
+     },
+     {
+      "name": "model.safetensors",
+      "size": 2158100796,
+      "sha256": "9dcfcdc0a579494283f2d2317ad686123782ce461d1111690ede7c904ff3f87b"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 32554
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 587
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 15524095,
+      "sha256": "382cc235b56c725945e149cc25f191da667c836655efd0857b004320e90e91ea"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 2962
+     },
+     {
+      "name": "vocab.json",
+      "size": 3910310
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "qwen3:4b",
+  "name": "Qwen3 4B",
+  "family": "qwen3",
+  "tier": "fast",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 4022468096,
+  "context_length": 40960,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen3",
+    "repo": "Qwen/Qwen3-4B-GGUF",
+    "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+    "total_bytes": 2497280256,
+    "files": [
+     {
+      "name": "Qwen3-4B-Q4_K_M.gguf",
+      "size": 2497280256,
+      "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen3",
+    "repo": "mlx-community/Qwen3-4B-4bit",
+    "revision": "4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25",
+    "total_bytes": 2278970613,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 857
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 707
+     },
+     {
+      "name": "config.json",
+      "size": 937
+     },
+     {
+      "name": "merges.txt",
+      "size": 1671853
+     },
+     {
+      "name": "model.safetensors",
+      "size": 2263022529,
+      "sha256": "e240c0bdc0ebb0681bf0da0f98d9719fd6ebe269a3633f81542c13e81345651d"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 63924
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 613
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 9706
+     },
+     {
+      "name": "vocab.json",
+      "size": 2776833
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "gemma3:4b",
+  "name": "Gemma 3 4B",
+  "family": "gemma3",
+  "tier": "fast",
+  "capabilities": {
+   "tools": false,
+   "reasoning": false,
+   "vision": true,
+   "embeddings": false
+  },
+  "parameters": 3880263168,
+  "context_length": 131072,
+  "license": "gemma",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "gemma3",
+    "repo": "unsloth/gemma-3-4b-it-GGUF",
+    "revision": "5a3566e716d80f709ed7b79817eaf7733d2a1fce",
+    "total_bytes": 2489894016,
+    "files": [
+     {
+      "name": "gemma-3-4b-it-Q4_K_M.gguf",
+      "size": 2489894016,
+      "sha256": "04a43a22e8d2003deda5acc262f68ec1005fa76c735a9962a8c77042a74a7d19"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "gemma3",
+    "repo": "mlx-community/gemma-3-4b-it-qat-4bit",
+    "revision": "3d9ef289111449933c22761961f16a5df237ce2a",
+    "total_bytes": 3034684298,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 923
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 35
+     },
+     {
+      "name": "chat_template.json",
+      "size": 1615
+     },
+     {
+      "name": "config.json",
+      "size": 7237
+     },
+     {
+      "name": "generation_config.json",
+      "size": 173
+     },
+     {
+      "name": "model.safetensors",
+      "size": 2995351814,
+      "sha256": "b4bb1430e6090d163d33822dbad1c3e6cb16276f0c8f55cf27a6a240640bfa61"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 90558
+     },
+     {
+      "name": "preprocessor_config.json",
+      "size": 570
+     },
+     {
+      "name": "processor_config.json",
+      "size": 70
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 662
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 33384568,
+      "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795"
+     },
+     {
+      "name": "tokenizer.model",
+      "size": 4689074,
+      "sha256": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 1156999
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "qwen3:8b",
+  "name": "Qwen3 8B",
+  "family": "qwen3",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 8190735360,
+  "context_length": 40960,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen3",
+    "repo": "Qwen/Qwen3-8B-GGUF",
+    "revision": "7c41481f57cb95916b40956ab2f0b139b296d974",
+    "total_bytes": 5027783488,
+    "files": [
+     {
+      "name": "Qwen3-8B-Q4_K_M.gguf",
+      "size": 5027783488,
+      "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen3",
+    "repo": "mlx-community/Qwen3-8B-4bit",
+    "revision": "545dc4251c05440727734bcd94334791f6ab0192",
+    "total_bytes": 4623783401,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 857
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 707
+     },
+     {
+      "name": "config.json",
+      "size": 939
+     },
+     {
+      "name": "merges.txt",
+      "size": 1671853
+     },
+     {
+      "name": "model.safetensors",
+      "size": 4607835174,
+      "sha256": "f2d29621aab300336ad645567ff38c42aac755513006ef4e8a579cf7ef5256d8"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 64065
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 613
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 9706
+     },
+     {
+      "name": "vocab.json",
+      "size": 2776833
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "gemma4:e4b",
+  "name": "Gemma 4 E4B",
+  "family": "gemma4",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": true,
+   "embeddings": false
+  },
+  "parameters": 7518069290,
+  "context_length": 131072,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "gemma4",
+    "repo": "unsloth/gemma-4-E4B-it-GGUF",
+    "revision": "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
+    "total_bytes": 4977171584,
+    "files": [
+     {
+      "name": "gemma-4-E4B-it-Q4_K_M.gguf",
+      "size": 4977171584,
+      "sha256": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "gemma4",
+    "repo": "mlx-community/gemma-4-e4b-it-4bit",
+    "revision": "475b9088d29754a3379866cf5aeb6b41acd313c2",
+    "total_bytes": 5179239942,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 593
+     },
+     {
+      "name": "chat_template.jinja",
+      "size": 17336
+     },
+     {
+      "name": "config.json",
+      "size": 6628
+     },
+     {
+      "name": "generation_config.json",
+      "size": 208
+     },
+     {
+      "name": "model.safetensors",
+      "size": 5146800534,
+      "sha256": "932b8271fc3fe65adcc78b96c10c6268bbfb13e8f67d1358727c0d6ee97e1eff"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 240961
+     },
+     {
+      "name": "processor_config.json",
+      "size": 1316
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 32169626,
+      "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 2740
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ministral3:8b",
+  "name": "Ministral 3 8B Instruct",
+  "family": "ministral3",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": true,
+   "reasoning": false,
+   "vision": true,
+   "embeddings": false
+  },
+  "parameters": 8489553920,
+  "context_length": 262144,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "mistral3",
+    "repo": "unsloth/Ministral-3-8B-Instruct-2512-GGUF",
+    "revision": "3731507ec3e867db16d620f73e14d689125758f4",
+    "total_bytes": 5198386720,
+    "files": [
+     {
+      "name": "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+      "size": 5198386720,
+      "sha256": "5dbc3647eb563b9f8d3c70ec3d906cce84b86bb35c5e0b8a36e7df3937ab7174"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "mistral3",
+    "repo": "mlx-community/Ministral-3-8B-Instruct-2512-4bit",
+    "revision": "182f003f01daa75f9de0f2c4d379722fd0bc1c61",
+    "total_bytes": 5630653072,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 914
+     },
+     {
+      "name": "chat_template.jinja",
+      "size": 7759
+     },
+     {
+      "name": "config.json",
+      "size": 1986
+     },
+     {
+      "name": "generation_config.json",
+      "size": 131
+     },
+     {
+      "name": "model-00001-of-00002.safetensors",
+      "size": 5294694324,
+      "sha256": "0b7c0de8f4da647f054095add6d93c1cfdd7f7f38128ecb666ebace634169aa6"
+     },
+     {
+      "name": "model-00002-of-00002.safetensors",
+      "size": 301990235,
+      "sha256": "aa49bdcf4394ab16f0cbd45b750313978073f514da8b56e802ee3c7568b3a865"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 103195
+     },
+     {
+      "name": "params.json",
+      "size": 1185
+     },
+     {
+      "name": "processor_config.json",
+      "size": 976
+     },
+     {
+      "name": "tekken.json",
+      "size": 16753777,
+      "sha256": "e29d19ea32eb7e26e6c0572d57cb7f9eca0f4420e0e0fe6ae1cf3be94da1c0d6"
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 17077402,
+      "sha256": "286acad9b0e27fce778ac429763536accf618ccb6ed72963b6f94685e531c5c7"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 21188
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "llama3.1:8b",
+  "name": "Llama 3.1 8B Instruct",
+  "family": "llama3",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": true,
+   "reasoning": false,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 8030261312,
+  "context_length": 131072,
+  "license": "llama3.1",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "llama",
+    "repo": "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
+    "revision": "bf5b95e96dac0462e2a09145ec66cae9a3f12067",
+    "total_bytes": 4920739232,
+    "files": [
+     {
+      "name": "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+      "size": 4920739232,
+      "sha256": "7b064f5842bf9532c91456deda288a1b672397a54fa729aa665952863033557c"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "llama",
+    "repo": "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit",
+    "revision": "241a666dad6cb93c8ff213d39a7f34a36bf26db4",
+    "total_bytes": 4526696925,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 14433
+     },
+     {
+      "name": "config.json",
+      "size": 1017
+     },
+     {
+      "name": "model.safetensors",
+      "size": 4517488999,
+      "sha256": "08eff50fa4eb1fe499ead69eaeb4c5177ae82f218da0b55e0e31d7a989debb92"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 52381
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 296
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 9084449
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 55350
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "qwen2.5-coder:7b",
+  "name": "Qwen2.5 Coder 7B Instruct",
+  "family": "qwen2.5",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": true,
+   "reasoning": false,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 7615616512,
+  "context_length": 32768,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen2",
+    "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+    "revision": "13fb94bfda8c8cf22497dc57b78f391a9acb426a",
+    "total_bytes": 4683073664,
+    "files": [
+     {
+      "name": "qwen2.5-coder-7b-instruct-q4_k_m-00001-of-00002.gguf",
+      "size": 3993201376,
+      "sha256": "89f120544682078148c5a86117de9af3a65c339111262f2d3ff01d80d48b14be"
+     },
+     {
+      "name": "qwen2.5-coder-7b-instruct-q4_k_m-00002-of-00002.gguf",
+      "size": 689872288,
+      "sha256": "0183b3c850cfa96c31082c3af0123115300d3f62798c4448fa8f57bd0eac05e0"
+     }
+    ]
+   },
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen2",
+    "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+    "revision": "13fb94bfda8c8cf22497dc57b78f391a9acb426a",
+    "total_bytes": 4683073536,
+    "files": [
+     {
+      "name": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+      "size": 4683073536,
+      "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen2",
+    "repo": "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit",
+    "revision": "019cc73c45c770444708a6dd8690c66243cc5c80",
+    "total_bytes": 4295888485,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 847
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 605
+     },
+     {
+      "name": "config.json",
+      "size": 787
+     },
+     {
+      "name": "merges.txt",
+      "size": 1671853
+     },
+     {
+      "name": "model.safetensors",
+      "size": 4284346255,
+      "sha256": "56a3d94706833f753e6c6b47ea57af8ef638cd8cc1d74eca1142ba640b26060e"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 51711
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 613
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 7031673
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 7308
+     },
+     {
+      "name": "vocab.json",
+      "size": 2776833
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "deepseek-r1:7b",
+  "name": "DeepSeek R1 Distill Qwen 7B",
+  "family": "deepseek-r1",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": false,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 7615616512,
+  "context_length": 131072,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen2",
+    "repo": "unsloth/DeepSeek-R1-Distill-Qwen-7B-GGUF",
+    "revision": "097680e4eed7a83b3df6b0bb5e5134099cadf1b0",
+    "total_bytes": 4683073248,
+    "files": [
+     {
+      "name": "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
+      "size": 4683073248,
+      "sha256": "78272d8d32084548bd450394a560eb2d70de8232ab96a725769b1f9171235c1c"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen2",
+    "repo": "mlx-community/DeepSeek-R1-Distill-Qwen-7B-4bit",
+    "revision": "21848dbf533d2518a1ef895104820d5ee51317ea",
+    "total_bytes": 4295829752,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 873
+     },
+     {
+      "name": "config.json",
+      "size": 886
+     },
+     {
+      "name": "model.safetensors",
+      "size": 4284346255,
+      "sha256": "75ed9ed7ad66720041dd186dd0d8ce8a2dd8f487ea3f45a4b8fcaa7bbbf1f64f"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 51711
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 485
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 11422778,
+      "sha256": "e20ddafc659ba90242154b55275402edeca0715e5dbb30f56815a4ce081f4893"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 6764
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "gemma3:12b",
+  "name": "Gemma 3 12B",
+  "family": "gemma3",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": false,
+   "reasoning": false,
+   "vision": true,
+   "embeddings": false
+  },
+  "parameters": 11766034176,
+  "context_length": 131072,
+  "license": "gemma",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "gemma3",
+    "repo": "unsloth/gemma-3-12b-it-GGUF",
+    "revision": "d15e4c7dc21dc55d56bf8549db57a71ad8a2a35d",
+    "total_bytes": 7300778336,
+    "files": [
+     {
+      "name": "gemma-3-12b-it-Q4_K_M.gguf",
+      "size": 7300778336,
+      "sha256": "15b8fd9d8672cd4240c178c217ca781409291f34e353d2e913b29c7602ceb3ff"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "gemma3",
+    "repo": "mlx-community/gemma-3-12b-it-qat-4bit",
+    "revision": "66fc51ef25778c03d33c4c8bc446973d062e73f4",
+    "total_bytes": 8068025769,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 883
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 35
+     },
+     {
+      "name": "chat_template.json",
+      "size": 1615
+     },
+     {
+      "name": "config.json",
+      "size": 7267
+     },
+     {
+      "name": "generation_config.json",
+      "size": 173
+     },
+     {
+      "name": "model-00001-of-00002.safetensors",
+      "size": 5367455313,
+      "sha256": "4716bf31a789e3502fc021cb78a12bd8daea87e5d05534e5a01a00780ae05d2d"
+     },
+     {
+      "name": "model-00002-of-00002.safetensors",
+      "size": 2661219935,
+      "sha256": "37301980c27d8c49e87bb323633343b1222ec8131a71c0f41ff9d6a2d77ebee9"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 108605
+     },
+     {
+      "name": "preprocessor_config.json",
+      "size": 570
+     },
+     {
+      "name": "processor_config.json",
+      "size": 70
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 662
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 33384568,
+      "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795"
+     },
+     {
+      "name": "tokenizer.model",
+      "size": 4689074,
+      "sha256": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 1156999
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "qwen3:14b",
+  "name": "Qwen3 14B",
+  "family": "qwen3",
+  "tier": "balanced",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 14768307200,
+  "context_length": 40960,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen3",
+    "repo": "Qwen/Qwen3-14B-GGUF",
+    "revision": "530227a7d994db8eca5ab5ced2fb692b614357fd",
+    "total_bytes": 9001752960,
+    "files": [
+     {
+      "name": "Qwen3-14B-Q4_K_M.gguf",
+      "size": 9001752960,
+      "sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen3",
+    "repo": "mlx-community/Qwen3-14B-4bit",
+    "revision": "a4d9b2df59d2c150bef02fcbe0d91046b7ca33a4",
+    "total_bytes": 8323868950,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 865
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 707
+     },
+     {
+      "name": "config.json",
+      "size": 939
+     },
+     {
+      "name": "merges.txt",
+      "size": 1671853
+     },
+     {
+      "name": "model-00001-of-00002.safetensors",
+      "size": 5354381380,
+      "sha256": "5795efcfc7c96fd273e600562e8b111bfcc427415de9001d0a07e70cd99cff19"
+     },
+     {
+      "name": "model-00002-of-00002.safetensors",
+      "size": 2953517134,
+      "sha256": "2814562d654fe2d541fd4682804a0ccaa400e79701872c8e9f5998cf9481fdf8"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 86266
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 613
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 9706
+     },
+     {
+      "name": "vocab.json",
+      "size": 2776833
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "gpt-oss:20b",
+  "name": "gpt-oss 20B",
+  "family": "gpt-oss",
+  "tier": "strong",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 20914757184,
+  "context_length": 131072,
+  "license": "apache-2.0",
+  "is_moe": true,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "gpt-oss",
+    "repo": "unsloth/gpt-oss-20b-GGUF",
+    "revision": "d449b42d93e1c2c7bda5312f5c25c8fb91dfa9b4",
+    "total_bytes": 11624759488,
+    "files": [
+     {
+      "name": "gpt-oss-20b-Q4_K_M.gguf",
+      "size": 11624759488,
+      "sha256": "c27536640e410032865dc68781d80a08b98f8db5e93575919af8ccc0568aeb4f"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "mxfp4",
+    "architecture": "gpt_oss",
+    "repo": "mlx-community/gpt-oss-20b-MXFP4-Q4",
+    "revision": "f356f2747216d7e98fee755df25987459fc19089",
+    "total_bytes": 11206561526,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 838
+     },
+     {
+      "name": "config.json",
+      "size": 33998
+     },
+     {
+      "name": "generation_config.json",
+      "size": 177
+     },
+     {
+      "name": "model-00001-of-00003.safetensors",
+      "size": 5306798277,
+      "sha256": "ec8571f6f8adba2d7d92a1f6029a69aecd18ab4e82404a306ceb063d9ae1362d"
+     },
+     {
+      "name": "model-00002-of-00003.safetensors",
+      "size": 5263518916,
+      "sha256": "9a32623d891d6f64694fdaaaeecf145d8796d17c238b9b99af953077d0f63837"
+     },
+     {
+      "name": "model-00003-of-00003.safetensors",
+      "size": 608251966,
+      "sha256": "3fb80743340b3dbeb649e50b5fd1b5f063e98c143759025284344988d8fa0a95"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 67046
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 440
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 27868174,
+      "sha256": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 21694
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "qwen3-moe:30b",
+  "name": "Qwen3 30B A3B",
+  "family": "qwen3",
+  "tier": "strong",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 30532122624,
+  "context_length": 40960,
+  "license": "apache-2.0",
+  "is_moe": true,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen3moe",
+    "repo": "Qwen/Qwen3-30B-A3B-GGUF",
+    "revision": "e4d4bafdfb96a411a163846265362aceb0b9c63a",
+    "total_bytes": 18556685824,
+    "files": [
+     {
+      "name": "Qwen3-30B-A3B-Q4_K_M.gguf",
+      "size": 18556685824,
+      "sha256": "0d003f6662faee786ed5da3e31b29c978de5ae5d275c8794c606a7f3c01aa8f5"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen3_moe",
+    "repo": "mlx-community/Qwen3-30B-A3B-4bit",
+    "revision": "d388dead1515f5e085ef7a0431dd8fadf0886c57",
+    "total_bytes": 17190784678,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 897
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 707
+     },
+     {
+      "name": "config.json",
+      "size": 1190
+     },
+     {
+      "name": "merges.txt",
+      "size": 1671853
+     },
+     {
+      "name": "model-00001-of-00004.safetensors",
+      "size": 5319507366,
+      "sha256": "18e9a14cae093ba31a9033f065a9815d048dd46ee5b3550a4804f0c11edc5d40"
+     },
+     {
+      "name": "model-00002-of-00004.safetensors",
+      "size": 5364678660,
+      "sha256": "b4d2137faf0903ab2bdaeebda18e8ce201af08c6a07bc732ed2d437cf327e321"
+     },
+     {
+      "name": "model-00003-of-00004.safetensors",
+      "size": 5274790383,
+      "sha256": "345483f1cd9ba445a764330cccf3f5545c59bbc02f4ec38eac842f200e445ddc"
+     },
+     {
+      "name": "model-00004-of-00004.safetensors",
+      "size": 1215804259,
+      "sha256": "2d41885ffa0a1f4edd67def6208573d92afdbbf6f49eee39a13a16fb89bad956"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 119557
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 613
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 9706
+     },
+     {
+      "name": "vocab.json",
+      "size": 2776833
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "qwen3:32b",
+  "name": "Qwen3 32B",
+  "family": "qwen3",
+  "tier": "strong",
+  "capabilities": {
+   "tools": true,
+   "reasoning": true,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 32762123264,
+  "context_length": 40960,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "qwen3",
+    "repo": "Qwen/Qwen3-32B-GGUF",
+    "revision": "938a7432affaec9157f883a87164e2646ae17555",
+    "total_bytes": 19762149024,
+    "files": [
+     {
+      "name": "Qwen3-32B-Q4_K_M.gguf",
+      "size": 19762149024,
+      "sha256": "efd971561896866f0e910cce52761ca77b1b138090c7f15fe284676d57d1f689"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "qwen3",
+    "repo": "mlx-community/Qwen3-32B-4bit",
+    "revision": "bcaaf7f538adf166c1080a2befdb4f6019f66639",
+    "total_bytes": 18445872887,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 865
+     },
+     {
+      "name": "added_tokens.json",
+      "size": 707
+     },
+     {
+      "name": "config.json",
+      "size": 939
+     },
+     {
+      "name": "merges.txt",
+      "size": 1671853
+     },
+     {
+      "name": "model-00001-of-00004.safetensors",
+      "size": 5366619059,
+      "sha256": "c37d8ac8663e5bcfb7334889dcba56e3c6b3d7a9b8643a62c5f8b6105765aee1"
+     },
+     {
+      "name": "model-00002-of-00004.safetensors",
+      "size": 5346575850,
+      "sha256": "2f8fbccad32a2a2f3072ffb8d6adea2790cc0bd84927cc0c44fbaf1d97912867"
+     },
+     {
+      "name": "model-00003-of-00004.safetensors",
+      "size": 5359025653,
+      "sha256": "4412f7fa42e1419455698d3fe2b3c9557badd36a8a5c3a8d3d2439fc2fa6f0de"
+     },
+     {
+      "name": "model-00004-of-00004.safetensors",
+      "size": 2357630312,
+      "sha256": "5cdadd1a77ec47b3ea7799255efb7d15431765874963f55a33f71f43386eb619"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 137843
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 613
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 11422654,
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 9706
+     },
+     {
+      "name": "vocab.json",
+      "size": 2776833
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "llama3.3:70b",
+  "name": "Llama 3.3 70B Instruct",
+  "family": "llama3",
+  "tier": "strong",
+  "capabilities": {
+   "tools": true,
+   "reasoning": false,
+   "vision": false,
+   "embeddings": false
+  },
+  "parameters": 70553706560,
+  "context_length": 131072,
+  "license": "llama3.3",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q4_K_M",
+    "architecture": "llama",
+    "repo": "bartowski/Llama-3.3-70B-Instruct-GGUF",
+    "revision": "b6c5c9f176f3279204034e1d16d393105e95cb88",
+    "total_bytes": 42520398816,
+    "files": [
+     {
+      "name": "Llama-3.3-70B-Instruct-Q4_K_M.gguf",
+      "size": 42520398816,
+      "sha256": "32df3baccb556f9840059b2528b2dee4d3d516b24afdfb9d0c56ff5f63e3a664"
+     }
+    ]
+   },
+   {
+    "format": "mlx",
+    "quantization": "4bit",
+    "architecture": "llama",
+    "repo": "mlx-community/Llama-3.3-70B-Instruct-4bit",
+    "revision": "de2dfaf56839b7d0e834157d2401dee02726874d",
+    "total_bytes": 39706009339,
+    "files": [
+     {
+      "name": "README.md",
+      "size": 16485
+     },
+     {
+      "name": "config.json",
+      "size": 1123
+     },
+     {
+      "name": "model-00001-of-00008.safetensors",
+      "size": 5272167770,
+      "sha256": "461b51eb0c4fa9053c61ff5deadbf279c188d2310cb7286f1b32e272a285de73"
+     },
+     {
+      "name": "model-00002-of-00008.safetensors",
+      "size": 5294649694,
+      "sha256": "c459978d4249ae7f06ad8671c96c76e905603390e2ff0452f358e8517d271209"
+     },
+     {
+      "name": "model-00003-of-00008.safetensors",
+      "size": 5294649717,
+      "sha256": "81e6d2342c9b5c67fb84d4f25aef1662a002c93441e6098d42dcb6ee53c8c7e7"
+     },
+     {
+      "name": "model-00004-of-00008.safetensors",
+      "size": 5294649733,
+      "sha256": "aa51acddaba5e72932832bf41bd3f5deeae06695de89fbbe3a769e2f46bd8e75"
+     },
+     {
+      "name": "model-00005-of-00008.safetensors",
+      "size": 5294649717,
+      "sha256": "c4d93817d2dc082a3fa0ef89c099a4c2e9620101876838ecf18ff795e41ebf00"
+     },
+     {
+      "name": "model-00006-of-00008.safetensors",
+      "size": 5294649733,
+      "sha256": "cb4a7aeb63148ae9a0dff6b948809985199b5a3a6839be0e7f165146bf986add"
+     },
+     {
+      "name": "model-00007-of-00008.safetensors",
+      "size": 5294649739,
+      "sha256": "e8dc0a788d02146246ac39b00ed8d929be3eccb5c7c981e785d617ed482bc346"
+     },
+     {
+      "name": "model-00008-of-00008.safetensors",
+      "size": 2648501502,
+      "sha256": "56044b182a10d0a458f48402e45bb0136348f3f97574c82cf2a49dbbd51d5dcc"
+     },
+     {
+      "name": "model.safetensors.index.json",
+      "size": 158327
+     },
+     {
+      "name": "special_tokens_map.json",
+      "size": 454
+     },
+     {
+      "name": "tokenizer.json",
+      "size": 17209920,
+      "sha256": "6b9e4e7fb171f92fd137b777cc2714bf87d11576700a1dcd7a399e7bbe39537b"
+     },
+     {
+      "name": "tokenizer_config.json",
+      "size": 55425
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "nomic-embed:v1.5",
+  "name": "Nomic Embed Text v1.5",
+  "family": "nomic-embed",
+  "tier": "embedding",
+  "capabilities": {
+   "tools": false,
+   "reasoning": false,
+   "vision": false,
+   "embeddings": true
+  },
+  "parameters": 136727040,
+  "context_length": 2048,
+  "license": "apache-2.0",
+  "is_moe": false,
+  "variants": [
+   {
+    "format": "gguf",
+    "quantization": "Q8_0",
+    "architecture": "nomic-bert",
+    "repo": "nomic-ai/nomic-embed-text-v1.5-GGUF",
+    "revision": "0188c9bf409793f810680a5a431e7b899c46104c",
+    "total_bytes": 146146432,
+    "files": [
+     {
+      "name": "nomic-embed-text-v1.5.Q8_0.gguf",
+      "size": 146146432,
+      "sha256": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7"
+     }
+    ]
+   }
+  ]
+ }
+]

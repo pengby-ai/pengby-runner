@@ -1,0 +1,60 @@
+# Every change is linted and tested on the three systems the runner ships for.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # Needs no build, so it answers within a minute.
+  text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commercial boundary
+        run: |
+          sh scripts/check-commercial-boundary.sh --self-test
+          sh scripts/check-commercial-boundary.sh
+      - name: Formatting
+        run: |
+          rustup toolchain install
+          cargo fmt --all -- --check
+
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      # The version and its components come from rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # The native engine of Apple silicon Macs loads this library while it runs, so only its
+      # tests need it.
+      - name: Install mlx-c
+        if: runner.os == 'macOS'
+        run: brew install mlx-c
+      # llama.cpp is compiled from source, and its Rust declarations are made with libclang.
+      # The macOS and Windows images have both tools already.
+      - name: Install cmake and libclang
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Goes on after a failure, so one run shows every problem.
+      - run: cargo test --locked --workspace --no-fail-fast

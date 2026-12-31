@@ -1,0 +1,4 @@
+# Git for Windows would otherwise check files out with CRLF, and the dashboard, the catalog and
+# the shell scripts are used byte for byte.
+* text=auto eol=lf
+*.png binary

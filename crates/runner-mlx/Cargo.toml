@@ -1,0 +1,32 @@
+[package]
+name = "runner-mlx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = ["mlx"]
+# Native execution. Has an effect on Apple silicon Macs only; elsewhere the crate
+# compiles without it and reports the engine as unavailable.
+mlx = []
+
+[dependencies]
+chrono = { version = "0.4.42", default-features = false, features = ["clock"] }
+minijinja = { version = "3.1.0", features = ["fuel", "json", "loop_controls", "preserve_order", "serde"] }
+minijinja-contrib = { version = "3.1.0", features = ["pycompat"] }
+rand = { version = "0.10.5", default-features = false }
+rand_chacha = "0.10.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+thiserror = "2.0.27"
+tokenizers = { version = "1.0.1", features = ["regex"] }
+tracing = "0.1.45"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

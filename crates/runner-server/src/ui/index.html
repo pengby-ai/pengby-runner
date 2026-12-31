@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Pengby Model Runner</title>
+  <link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ui/app.css">
+  <script src="/ui/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#view">Skip to the content</a>
+  <div class="shell" id="shell" hidden>
+    <aside class="side">
+      <a class="brand" href="#models">
+        <img src="/ui/icon.svg" alt="" width="30" height="30">
+        <span><strong>Pengby</strong><small>Model Runner</small></span>
+      </a>
+      <nav id="nav" aria-label="Sections"></nav>
+      <div class="side-foot">
+        <div class="live" id="live" role="status"></div>
+        <div class="hardware" id="hardware"></div>
+        <button class="quiet" id="theme" type="button"></button>
+      </div>
+    </aside>
+    <main id="view" tabindex="-1"></main>
+  </div>
+  <form class="login" id="login" hidden>
+    <img src="/ui/icon.svg" alt="" width="48" height="48">
+    <h1>Unlock this runner</h1>
+    <p>Run <code>pengby-runner open</code> to get in without typing, or enter the token from the file <code>token</code> in the runner's home folder.</p>
+    <label for="login-token">Token</label>
+    <input id="login-token" type="password" autocomplete="off" spellcheck="false" required>
+    <p class="problem" id="login-problem" role="alert"></p>
+    <button class="primary" type="submit">Unlock</button>
+  </form>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+  <noscript>The dashboard needs JavaScript. Everything it does is also available with the pengby-runner command.</noscript>
+</body>
+</html>

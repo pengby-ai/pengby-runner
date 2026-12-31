@@ -1,0 +1,6 @@
+# The native GGUF engine is compiled from source by its build script, which hands
+# every GGML_* variable to CMake. Remote worker support is off upstream by default,
+# and the runner needs it for cluster-split models.
+[env]
+GGML_RPC = "ON"
+GGML_RPC_RDMA = "OFF"

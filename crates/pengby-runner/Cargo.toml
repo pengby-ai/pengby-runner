@@ -1,0 +1,52 @@
+[package]
+name = "pengby-runner"
+description = "Runs open models on your own computers, for Pengby and every program that speaks the OpenAI, Anthropic or Ollama API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = ["metal", "mlx"]
+mlx = ["runner-engine/mlx", "runner-server/mlx"]
+metal = ["runner-engine/metal", "runner-server/metal"]
+cuda = ["runner-engine/cuda", "runner-server/cuda"]
+vulkan = ["runner-engine/vulkan", "runner-server/vulkan"]
+
+[dependencies]
+anstream = "1.0.1"
+anstyle = "1.0.15"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+futures-util = "0.3.34"
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls", "stream", "json"] }
+runner-cluster = { path = "../runner-cluster" }
+runner-engine = { path = "../runner-engine", default-features = false }
+runner-hardware = { path = "../runner-hardware" }
+runner-protocol = { path = "../runner-protocol" }
+runner-server = { path = "../runner-server", default-features = false }
+runner-store = { path = "../runner-store" }
+rustyline = { version = "18", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+terminal_size = "0.4.4"
+tokio = { version = "1.55.1", features = ["full"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["fs", "termios"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio-util = "0.7.20"
+
+[lints]
+workspace = true

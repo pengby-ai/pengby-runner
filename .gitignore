@@ -1,0 +1,6 @@
+/target/
+**/*.rs.bk
+.DS_Store
+*.part
+*.pkv
+__pycache__/
