@@ -3,7 +3,7 @@
 #[path = "../../runner-engine/tests/common/mod.rs"]
 mod common;
 
-use common::write_gguf;
+use common::{write_gguf, write_hybrid, write_projector};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -357,6 +357,31 @@ fn a_signal_ends_the_runner_in_order() {
     let killed = Command::new("kill").arg(served.0.id().to_string()).status().unwrap();
     assert!(killed.success() && served.0.wait().unwrap().success());
     assert!(!home.0.path().join("runner.json").exists());
+}
+
+#[test]
+fn a_runner_that_cannot_load_its_models_reports_a_failure() {
+    let home = Home::new();
+    let error = home.fails(&["serve", "--no-discovery", "--preload", "missing:1"]);
+    assert!(error.contains("`missing:1` could not be loaded at the start"), "{error}");
+    assert!(!home.0.path().join("runner.json").exists());
+}
+
+#[test]
+fn a_projector_is_imported_from_another_folder() {
+    let home = Home::new();
+    let folder = home.0.path().join("files");
+    std::fs::create_dir(&folder).unwrap();
+    write_hybrid(&folder.join("m.gguf"), 7);
+    write_projector(&folder.join("sight.gguf"), 5);
+    // The runner has another working folder than this command.
+    let import = |args: &[&str]| home.command(&[&["import"], args].concat()).current_dir(&folder).output().unwrap();
+    let output = import(&["m.gguf", "--name", "m:1", "--mmproj", "sight.gguf"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let models = home.json(&["ls"]);
+    assert!(models.to_string().contains("mmproj-sight.gguf"), "{models}");
+    let missing = import(&["m.gguf", "--name", "m:2", "--mmproj", "none.gguf"]);
+    assert!(!missing.status.success() && text(&missing.stderr).contains("none.gguf"), "{}", text(&missing.stderr));
 }
 
 /// Pairs two runners through their commands.

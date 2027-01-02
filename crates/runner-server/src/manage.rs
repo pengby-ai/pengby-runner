@@ -177,7 +177,8 @@ pub(crate) async fn import_model(State(app): Shared, Body(request): Body<ImportM
     let library = app.node.library.clone();
     // Copying can take a while if the files are on another volume.
     let work = tokio::task::spawn_blocking(move || {
-        import(&library, &PathBuf::from(request.path), &ImportOptions { id: request.id, link: request.link })
+        let options = ImportOptions { id: request.id, link: request.link, mmproj: request.mmproj.map(PathBuf::from) };
+        import(&library, &PathBuf::from(request.path), &options)
     });
     Ok(Json(work.await.map_err(|e| Problem::from(std::io::Error::other(e)))??))
 }

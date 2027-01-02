@@ -1,5 +1,6 @@
 //! Runs GGUF files with llama.cpp, on Metal, CUDA, Vulkan or the CPU.
 
+mod checkpoints;
 mod device;
 mod embed;
 mod generate;
@@ -7,6 +8,13 @@ mod plan;
 mod rpc;
 mod slots;
 mod state;
+mod tool_grammar;
+mod vision;
+
+/// The small model of the other tests.
+#[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+mod common;
 
 pub use rpc::{end_sharing, share_devices};
 
@@ -190,7 +198,8 @@ impl ModelSession for GgmlSession {
     }
 
     async fn generate(&self, request: GenerateRequest, cancel: CancellationToken) -> Result<EventStream> {
-        let (turn, stream) = crate::turn::Turn::new(cancel);
+        let (mut turn, stream) = crate::turn::Turn::new(cancel);
+        turn.report_progress(request.progress);
         self.worker.submit(generate::Job { request, turn })?;
         Ok(stream)
     }
@@ -279,6 +288,9 @@ struct Loaded {
     /// The plan if the KV cache cannot be quantized after all.
     exact: Option<plan::Plan>,
     on_gpu: bool,
+    threads: i32,
+    /// Main memory that may hold copies of the state of slots.
+    spare: u64,
     /// A guess how many tokens of a prompt are computed in a second, if there is one.
     prompt_speed: Option<f64>,
     /// Fields are dropped in order, and the model must go first.
@@ -295,6 +307,9 @@ impl Loaded {
         self.params.clone().with_type_k(kv_type).with_type_v(kv_type)
     }
 }
+
+/// The least and the most main memory for copies of the state of slots.
+const SPARE: (u64, u64) = (256 << 20, 2 << 30);
 
 /// Bytes of weights that a CUDA card reads in a second while it computes a prompt. An RTX 4090
 /// takes 11,000 tokens of an 8B model, which are 5 GB each.
@@ -344,5 +359,7 @@ fn load(config: &GgmlConfig, spec: &ModelSpec, header: &GgufHeader, slots: u32) 
     let on_gpu = plan.gpu_layers > 0;
     let cuda = on_gpu && devices.iter().all(|d| d.backend == "CUDA");
     let prompt_speed = (cuda && weights > 0).then(|| CUDA_PROMPT_BYTES / weights as f64);
-    Ok(Loaded { model, params, plan, exact, on_gpu, prompt_speed, _leases: leases })
+    // A part of what is left after the model, which may be in main memory as well.
+    let spare = (cpu_free.saturating_sub(weights.saturating_add(plan.kv_bytes)) / 8).clamp(SPARE.0, SPARE.1);
+    Ok(Loaded { model, params, plan, exact, on_gpu, threads, spare, prompt_speed, _leases: leases })
 }

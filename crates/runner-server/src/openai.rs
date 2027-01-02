@@ -82,41 +82,72 @@ pub(crate) async fn chat(
     }
 
     let include_usage = request.stream_options.is_some_and(|options| options.include_usage);
-    let chunk = move |delta: Option<ChatDelta>, finish_reason: Option<FinishReason>, outcome: Option<&Outcome>| {
+    let chunk = move |delta: Option<ChatDelta>, end: Option<&Outcome>, timings: Option<Timings>| {
+        let finish_reason = end.map(|outcome| outcome.reason);
         let choice = delta.map(|delta| ChunkChoice { index: 0, delta, finish_reason });
         let body = ChatCompletionChunk {
             id: id.clone(),
             object: "chat.completion.chunk".into(),
             created,
             model: model.clone(),
-            usage: outcome.filter(|_| choice.is_none()).map(|outcome| outcome.usage),
-            timings: outcome.map(|outcome| outcome.timings),
+            usage: end.filter(|_| choice.is_none()).map(|outcome| outcome.usage),
+            timings: end.map(|outcome| outcome.timings).or(timings),
             choices: choice.into_iter().collect(),
         };
         sse(None, &body)
     };
     let role = ChatDelta { role: Some(Role::Assistant), content: Some(String::new()), ..Default::default() };
     let first = chunk(Some(role), None, None);
-    let mut calls = 0;
+    // How many calls have begun, and the ID of the one that is sent in parts.
+    let (mut calls, mut open) = (0, String::new());
+    let call_start = |index: u32, id: &str, name: String| ToolCallDelta {
+        index,
+        id: Some(format!("call_{id}")),
+        kind: Some("function".into()),
+        function: FunctionCallDelta { name: Some(name), arguments: Some(String::new()) },
+    };
+    let call_part = |index: u32, arguments: String| ToolCallDelta {
+        index,
+        id: None,
+        kind: None,
+        function: FunctionCallDelta { name: None, arguments: Some(arguments) },
+    };
+    let of_call = |delta: ToolCallDelta| Some(ChatDelta { tool_calls: Some(vec![delta]), ..Default::default() });
+    // What the next part of the answer comes with, if the request wants to know.
+    let mut progress = None;
     Ok(stream(&app, started, SSE, COMMENT, first, move |event| match event {
         Ok(EngineEvent::Started { .. }) => Vec::new(),
+        Ok(EngineEvent::Progress(timings)) => {
+            progress = Some(timings);
+            Vec::new()
+        }
         Ok(EngineEvent::Content(text)) => {
-            chunk(Some(ChatDelta { content: Some(text), ..Default::default() }), None, None)
+            chunk(Some(ChatDelta { content: Some(text), ..Default::default() }), None, progress)
         }
         Ok(EngineEvent::Reasoning(text)) => {
-            chunk(Some(ChatDelta { reasoning_content: Some(text), ..Default::default() }), None, None)
+            chunk(Some(ChatDelta { reasoning_content: Some(text), ..Default::default() }), None, progress)
         }
-        Ok(EngineEvent::ToolCall(call)) => {
-            let ToolCall { id, kind, function } = tool_call(&call);
-            let function = FunctionCallDelta { name: Some(function.name), arguments: Some(function.arguments) };
-            let delta = ToolCallDelta { index: calls, id: Some(id), kind: Some(kind), function };
+        Ok(EngineEvent::ToolCallStart { id, name, .. }) => {
             calls += 1;
-            chunk(Some(ChatDelta { tool_calls: Some(vec![delta]), ..Default::default() }), None, None)
+            let start = call_start(calls - 1, &id, name);
+            open = id;
+            chunk(of_call(start), None, progress)
+        }
+        Ok(EngineEvent::ToolCallDelta { arguments, .. }) => {
+            chunk(of_call(call_part(calls - 1, arguments)), None, progress)
+        }
+        Ok(EngineEvent::ToolCall(call)) if call.id == open => Vec::new(),
+        // Some calls are only understood at their end. They come in the same form.
+        Ok(EngineEvent::ToolCall(call)) => {
+            calls += 1;
+            let mut out = chunk(of_call(call_start(calls - 1, &call.id, call.name.clone())), None, progress);
+            out.extend(chunk(of_call(call_part(calls - 1, arguments(&call))), None, progress));
+            out
         }
         Ok(EngineEvent::Finished(outcome)) => {
-            let mut out = chunk(Some(ChatDelta::default()), Some(outcome.reason), Some(&outcome));
+            let mut out = chunk(Some(ChatDelta::default()), Some(&outcome), None);
             if include_usage {
-                out.extend(chunk(None, None, Some(&outcome)));
+                out.extend(chunk(None, Some(&outcome), None));
             }
             out.extend(b"data: [DONE]\n\n");
             out
@@ -188,7 +219,13 @@ pub(crate) async fn completions(
         match event {
             _ if failed => Vec::new(),
             Ok(EngineEvent::Content(text) | EngineEvent::Reasoning(text)) => sse(None, &body(one(text, None), None)),
-            Ok(EngineEvent::Started { .. } | EngineEvent::ToolCall(_)) => Vec::new(),
+            Ok(
+                EngineEvent::Started { .. }
+                | EngineEvent::ToolCallStart { .. }
+                | EngineEvent::ToolCallDelta { .. }
+                | EngineEvent::ToolCall(_)
+                | EngineEvent::Progress(_),
+            ) => Vec::new(),
             Ok(EngineEvent::Finished(outcome)) => {
                 total = (add(total.0, outcome.usage), outcome.timings);
                 open -= 1;

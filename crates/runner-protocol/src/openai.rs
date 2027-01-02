@@ -1,8 +1,15 @@
 //! OpenAI-compatible request and response bodies.
 
 use crate::OneOrMany;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+
+/// Many clients send a negative seed when they want a random one, which is what happens without
+/// a seed too.
+fn seed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    let seed = Option::<i128>::deserialize(deserializer)?.filter(|seed| *seed >= 0);
+    seed.map(|seed| u64::try_from(seed).map_err(serde::de::Error::custom)).transpose()
+}
 
 // ---------------------------------------------------------------- models
 
@@ -202,6 +209,8 @@ pub enum ResponseFormat {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JsonSchemaFormat {
+    /// Only a label. Many clients leave it out.
+    #[serde(default)]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -243,7 +252,7 @@ pub struct ChatCompletionRequest {
     pub presence_penalty: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frequency_penalty: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "seed", skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<Tool>>,
@@ -267,6 +276,9 @@ pub struct ChatCompletionRequest {
     /// Extra variables for the model's chat template, such as `enable_thinking`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_template_kwargs: Option<Map<String, Value>>,
+    /// Adds the timings so far to every part of a streamed answer, and not only to the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timings_per_token: Option<bool>,
 }
 
 impl ChatCompletionRequest {
@@ -396,6 +408,9 @@ pub struct Timings {
     pub total_ms: f64,
     pub prefill_tps: f64,
     pub decode_tps: f64,
+    /// Tokens of the answer so far. Only requests with `timings_per_token` get it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted_n: Option<u64>,
 }
 
 // ---------------------------------------------------------------- text completions
@@ -442,7 +457,7 @@ pub struct CompletionRequest {
     pub presence_penalty: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frequency_penalty: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "seed", skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop: Option<OneOrMany<String>>,
@@ -586,6 +601,8 @@ pub enum ResponsesTypedItem {
         call_id: String,
         name: String,
         arguments: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<ResponseStatus>,
     },
     FunctionCallOutput {
         call_id: String,
@@ -765,6 +782,12 @@ pub struct ApiErrorBody {
     pub param: Option<String>,
     #[serde(default)]
     pub code: Option<Value>,
+    /// The length of a prompt that the context has no room for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_prompt_tokens: Option<u64>,
+    /// The context that was too short for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_ctx: Option<u64>,
 }
 
 #[cfg(test)]
@@ -805,6 +828,41 @@ mod tests {
         assert_eq!(request.stop.unwrap().into_vec(), ["END"]);
         assert!(matches!(request.tool_choice, Some(ToolChoice::Named(_))));
         assert!(matches!(request.response_format, Some(ResponseFormat::JsonSchema { .. })));
+    }
+
+    #[test]
+    fn a_schema_needs_no_name() {
+        for (format, name) in [
+            (json!({"schema": {"type": "object"}}), ""),
+            (json!({"name": "person", "schema": {"type": "object"}}), "person"),
+        ] {
+            let body = json!({"type": "json_schema", "json_schema": format});
+            let ResponseFormat::JsonSchema { json_schema } = serde_json::from_value(body).unwrap() else {
+                panic!("expected a schema")
+            };
+            assert_eq!((json_schema.name.as_str(), json_schema.schema), (name, Some(json!({"type": "object"}))));
+        }
+    }
+
+    #[test]
+    fn a_negative_seed_is_none() {
+        for (given, expected) in [
+            ("-1", Some(None)),
+            ("null", Some(None)),
+            ("0", Some(Some(0))),
+            ("42", Some(Some(42))),
+            ("18446744073709551615", Some(Some(u64::MAX))),
+            ("18446744073709551616", None),
+            ("\"1\"", None),
+        ] {
+            let body = format!("{{\"model\": \"m\", \"seed\": {given}}}");
+            let chat = serde_json::from_str::<ChatCompletionRequest>(&body).map(|request| request.seed);
+            let text = serde_json::from_str::<CompletionRequest>(&body).map(|request| request.seed);
+            assert_eq!((chat.ok(), text.ok()), (expected, expected), "{given}");
+        }
+        assert_eq!(serde_json::from_str::<ChatCompletionRequest>("{}").unwrap().seed, None);
+        // The server reads some bodies as a value first.
+        assert_eq!(serde_json::from_value::<ChatCompletionRequest>(json!({"seed": -7})).unwrap().seed, None);
     }
 
     #[test]

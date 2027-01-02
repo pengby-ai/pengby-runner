@@ -161,14 +161,14 @@ impl Node {
     fn install(&self, id: &str, seed: u64) {
         let path = self.dir.path().join(format!("{seed}.gguf"));
         write_gguf(&path, seed);
-        import(&self.host.library, &path, &ImportOptions { id: Some(id.into()), link: false }).unwrap();
+        import(&self.host.library, &path, &ImportOptions { id: Some(id.into()), link: false, mmproj: None }).unwrap();
     }
 
     fn install_mlx(&self, id: &str, seed: u64, layers: usize) {
         let path = self.dir.path().join(format!("{seed}-mlx"));
         std::fs::create_dir_all(&path).unwrap();
         write_mlx_layers(&path, seed, layers);
-        import(&self.host.library, &path, &ImportOptions { id: Some(id.into()), link: false }).unwrap();
+        import(&self.host.library, &path, &ImportOptions { id: Some(id.into()), link: false, mmproj: None }).unwrap();
     }
 
     fn address(&self) -> String {
@@ -702,8 +702,10 @@ async fn a_real_mlx_model_gives_the_same_answer_on_several_computers() {
     let folder = std::env::var("RUNNER_MLX_MODEL").expect("RUNNER_MLX_MODEL names the folder of an MLX model");
     let (a, b) = two_nodes().await;
     let c = Node::start("gamma").await;
-    import(&a.host.library, Path::new(&folder), &ImportOptions { id: Some("real:1".into()), link: true }).unwrap();
-    import(&b.host.library, Path::new(&folder), &ImportOptions { id: Some("real:1".into()), link: true }).unwrap();
+    import(&a.host.library, Path::new(&folder), &ImportOptions { id: Some("real:1".into()), link: true, mmproj: None })
+        .unwrap();
+    import(&b.host.library, Path::new(&folder), &ImportOptions { id: Some("real:1".into()), link: true, mmproj: None })
+        .unwrap();
     let story = "The lighthouse keeper wrote down every ship that passed, and what the weather was like. ".repeat(80);
     let prompts = ["The largest planet that circles the sun is", "def fibonacci(n):\n", &story];
 

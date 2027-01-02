@@ -17,14 +17,32 @@ pub enum Prompt {
     Tokens(Vec<u32>),
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatPrompt {
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<Tool>,
     pub tool_choice: Option<ToolChoice>,
+    /// The answer may have more than one call.
+    pub parallel_tool_calls: bool,
     /// Extra variables for the model's chat template, such as `enable_thinking`.
     pub variables: Map<String, Value>,
+    /// The `reasoning_effort` of these, unless the caller has set the variable itself. It is then
+    /// one of OpenAI's words, and the template may have others.
+    pub effort: Option<String>,
+}
+
+impl Default for ChatPrompt {
+    fn default() -> Self {
+        Self {
+            messages: Vec::new(),
+            tools: Vec::new(),
+            tool_choice: None,
+            parallel_tool_calls: true,
+            variables: Map::new(),
+            effort: None,
+        }
+    }
 }
 
 /// Limits the answer to valid JSON. The model then cannot call tools, unless the request
@@ -107,12 +125,15 @@ pub struct GenerateRequest {
     /// Goes on when the model wants to end its answer. Measurements need a fixed length.
     #[serde(default)]
     pub ignore_end: bool,
+    /// Reports the timings so far with each part of the answer.
+    #[serde(default)]
+    pub progress: bool,
 }
 
 impl GenerateRequest {
     pub fn new(prompt: Prompt) -> Self {
         let sampling = Sampling::default();
-        Self { prompt, sampling, max_tokens: None, stop: Vec::new(), format: None, ignore_end: false }
+        Self { prompt, sampling, max_tokens: None, stop: Vec::new(), format: None, ignore_end: false, progress: false }
     }
 
     /// The caller does not want the model to reason before it answers.
@@ -134,6 +155,7 @@ impl GenerateRequest {
         if variables.get("enable_thinking").is_some_and(|value| !value.is_boolean() && !value.is_null()) {
             return Err(EngineError::InvalidRequest("`enable_thinking` must be true or false".into()));
         }
+        let effort = request.reasoning_effort.clone().filter(|_| !variables.contains_key("reasoning_effort"));
         if let Some(effort) = &request.reasoning_effort {
             // Models know this setting under one name or the other.
             variables.entry("reasoning_effort").or_insert_with(|| json!(effort));
@@ -150,11 +172,14 @@ impl GenerateRequest {
             messages: request.messages.clone(),
             tools: request.tools.clone().unwrap_or_default(),
             tool_choice: request.tool_choice.clone(),
+            parallel_tool_calls: request.parallel_tool_calls.unwrap_or(true),
             variables,
+            effort,
         }));
         out.max_tokens = request.output_limit();
         out.stop = request.stop.clone().map(|s| s.into_vec()).unwrap_or_default();
         out.format = format;
+        out.progress = request.stream && request.timings_per_token == Some(true);
         out.sampling = Sampling {
             temperature: request.temperature,
             top_p: request.top_p,
@@ -267,6 +292,22 @@ mod tests {
         // Another runner gets to see the same choice.
         let sent = serde_json::to_string(&request).unwrap();
         assert_eq!(serde_json::from_str::<GenerateRequest>(&sent).unwrap(), request);
+    }
+
+    #[test]
+    fn several_calls_are_allowed_unless_the_request_says_no() {
+        let parallel = |request: &GenerateRequest| match &request.prompt {
+            Prompt::Chat(chat) => chat.parallel_tool_calls,
+            _ => unreachable!(),
+        };
+        assert!(parallel(&chat(json!({})).unwrap()) && parallel(&chat(json!({"parallel_tool_calls": true})).unwrap()));
+        let one = chat(json!({"parallel_tool_calls": false})).unwrap();
+        assert!(!parallel(&one));
+        // Runners from before this setting do not send it.
+        let mut sent = serde_json::to_value(&one).unwrap();
+        assert_eq!(serde_json::from_value::<GenerateRequest>(sent.clone()).unwrap(), one);
+        sent["prompt"]["chat"].as_object_mut().unwrap().remove("parallel_tool_calls").unwrap();
+        assert!(parallel(&serde_json::from_value(sent).unwrap()));
     }
 
     #[test]

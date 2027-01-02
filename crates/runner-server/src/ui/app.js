@@ -520,7 +520,11 @@
   }
 
   function pretty(text) {
-    try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+    return isJson(text) ? JSON.stringify(JSON.parse(text), null, 2) : text;
+  }
+
+  function isJson(text) {
+    try { JSON.parse(text); return true; } catch { return false; }
   }
 
   async function* events(response) {
@@ -579,13 +583,11 @@
       }
       if (turn.text || (turn.live && !turn.reasoning)) nodes.push(h("div", { class: `words ${turn.live ? "caret" : ""}` }, words(turn.text)));
       nodes.push(...turn.calls.map((call) => {
-        if (call.node) return call.node;
-        const answer = h("input", { placeholder: "What the tool returned, for example 24 °C and sunny", "aria-label": `Result of ${call.name}` });
-        call.input = answer;
-        call.node = h("div", { class: "call" },
+        // The call still grows, but what was typed here has to stay.
+        call.input ??= h("input", { placeholder: "What the tool returned, for example 24 °C and sunny", "aria-label": `Result of ${call.name}` });
+        return h("div", { class: "call" },
           h("div", { class: "row apart" }, h("strong", {}, `Calls ${call.name}`), h("small", { class: "mono" }, call.id)),
-          h("pre", { class: "json" }, pretty(call.arguments)), answer);
-        return call.node;
+          h("pre", { class: "json" }, pretty(call.arguments)), call.input);
       }));
       if (turn.calls.length && !turn.live && !turn.answered) {
         nodes.push(h("div", {}, h("button", { type: "button", onclick: () => {
@@ -659,8 +661,10 @@
           }
           turn.text += delta?.content ?? "";
           turn.reasoning += delta?.reasoning_content ?? "";
-          for (const call of delta?.tool_calls ?? []) {
-            turn.calls.push({ id: call.id, name: call.function.name, arguments: call.function.arguments });
+          // The first part of a call has its name, and the others have more of its arguments.
+          for (const { index, id, function: part } of delta?.tool_calls ?? []) {
+            const call = (turn.calls[index] ??= { id, name: part.name, arguments: "" });
+            call.arguments += part.arguments ?? "";
           }
           if (event.choices[0]?.finish_reason === "length") turn.note = "The answer reached the limit for its length.";
           if (event.usage) {
@@ -684,6 +688,8 @@
       }
       cancelAnimationFrame(drawn);
       turn.live = false;
+      // A call that was cut off can neither be answered nor sent back.
+      turn.calls = turn.calls.filter((call) => isJson(call.arguments));
       if (talk.abort === abort) talk.abort = null;
       talk.changed();
       const message = { role: "assistant", content: turn.text };

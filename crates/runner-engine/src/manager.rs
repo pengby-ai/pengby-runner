@@ -400,6 +400,7 @@ impl EngineManager {
                     memory_bytes: info.memory_bytes,
                     context_length: info.context_length,
                     slots: info.slots,
+                    vision: info.vision,
                     active_requests: claims,
                     loaded_at_ms: resident.loaded_at_ms,
                     last_used_ms,

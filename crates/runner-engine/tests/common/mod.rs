@@ -30,14 +30,19 @@ struct Tensor {
     data: Vec<f32>,
 }
 
-fn tensors(seed: u64, layers: usize) -> Vec<Tensor> {
+/// Numbers between -1 and 1.
+fn random(seed: u64) -> impl FnMut() -> f32 {
     let mut state = seed;
-    let mut random = move || {
+    move || {
         state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let z = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
-    };
+    }
+}
+
+fn tensors(seed: u64, layers: usize) -> Vec<Tensor> {
+    let mut random = random(seed);
     let mut out = Vec::new();
     let mut add = |mlx: String, gguf: String, shape: &[usize], scale: f32| {
         let mut data: Vec<f32> = (0..shape.iter().product()).map(|_| random() * scale).collect();
@@ -135,6 +140,14 @@ pub fn write_mlx_layers(dir: &Path, seed: u64, layers: usize) {
     std::fs::write(dir.join("tokenizer.json"), tokenizer.to_string()).unwrap();
 }
 
+impl Tensor {
+    /// One that only the GGUF file has.
+    fn new(name: &str, shape: &[usize], value: impl FnMut() -> f32) -> Self {
+        let data = std::iter::repeat_with(value).take(shape.iter().product()).collect();
+        Self { mlx: String::new(), gguf: name.to_owned(), shape: shape.to_vec(), data }
+    }
+}
+
 #[derive(Default)]
 struct Gguf {
     entries: u64,
@@ -158,6 +171,10 @@ impl Gguf {
         self.entry(key, 4, &(value as u32).to_le_bytes());
     }
 
+    fn numbers(&mut self, key: &str, values: &[i32]) {
+        self.list(key, 5, values.len(), values.iter().flat_map(|value| value.to_le_bytes()).collect());
+    }
+
     fn text(&mut self, key: &str, value: &str) {
         let mut bytes = Vec::new();
         Self::string(&mut bytes, value);
@@ -174,16 +191,157 @@ impl Gguf {
 
 /// Writes the same model as a GGUF file.
 pub fn write_gguf(path: &Path, seed: u64) {
+    write_file(path, describe("qwen2"), &tensors(seed, LAYERS));
+}
+
+/// The same again, but with the positions of a model that can see.
+pub fn write_seeing(path: &Path, seed: u64) {
+    let mut meta = describe("qwen2vl");
+    meta.numbers("qwen2vl.rope.dimension_sections", &[4, 6, 6, 0]);
+    write_file(path, meta, &tensors(seed, LAYERS));
+}
+
+/// Heads of the layer with a fixed state, and the size of each.
+const STATE_HEADS: usize = 4;
+const STATE: usize = 16;
+const KERNEL: usize = 4;
+
+/// Writes a model whose first layer has a state of a fixed size instead of a KV cache. It can
+/// see as well.
+pub fn write_hybrid(path: &Path, seed: u64) {
+    let mut meta = describe("qwen35");
+    meta.numbers("qwen35.rope.dimension_sections", &[6, 5, 5, 0]);
+    meta.number("qwen35.attention.key_length", HIDDEN / HEADS);
+    meta.number("qwen35.attention.value_length", HIDDEN / HEADS);
+    meta.number("qwen35.full_attention_interval", LAYERS);
+    meta.number("qwen35.ssm.conv_kernel", KERNEL);
+    meta.number("qwen35.ssm.inner_size", STATE * STATE_HEADS);
+    meta.number("qwen35.ssm.state_size", STATE);
+    meta.number("qwen35.ssm.time_step_rank", STATE_HEADS);
+    meta.number("qwen35.ssm.group_count", STATE_HEADS);
+
+    let mut random = random(seed + 1);
+    let mut all = tensors(seed, LAYERS);
+    all.retain(|tensor| !tensor.gguf.starts_with("blk.0.attn") && !tensor.gguf.contains("attn_q."));
+    all.iter_mut().for_each(|tensor| tensor.gguf = tensor.gguf.replace("ffn_norm", "post_attention_norm"));
+    let inner = STATE * STATE_HEADS;
+    for (name, shape, middle, scale) in [
+        ("blk.0.attn_norm.weight", &[HIDDEN][..], 1.0, 0.2),
+        ("blk.0.attn_qkv.weight", &[3 * inner, HIDDEN], 0.0, 0.3),
+        ("blk.0.attn_gate.weight", &[inner, HIDDEN], 0.0, 0.3),
+        ("blk.0.ssm_conv1d.weight", &[3 * inner, KERNEL], 0.0, 0.5),
+        ("blk.0.ssm_dt.bias", &[STATE_HEADS], 0.0, 0.1),
+        // This one decides how soon the state forgets.
+        ("blk.0.ssm_a", &[STATE_HEADS], -0.1, 0.05),
+        ("blk.0.ssm_beta.weight", &[STATE_HEADS, HIDDEN], 0.0, 0.3),
+        ("blk.0.ssm_alpha.weight", &[STATE_HEADS, HIDDEN], 0.0, 0.3),
+        ("blk.0.ssm_norm.weight", &[STATE], 1.0, 0.2),
+        ("blk.0.ssm_out.weight", &[HIDDEN, inner], 0.0, 0.3),
+        // The questions of the other layer come with a gate.
+        ("blk.1.attn_q.weight", &[2 * HIDDEN, HIDDEN], 0.0, 0.3),
+        ("blk.1.attn_q_norm.weight", &[HIDDEN / HEADS], 1.0, 0.2),
+        ("blk.1.attn_k_norm.weight", &[HIDDEN / HEADS], 1.0, 0.2),
+    ] {
+        all.push(Tensor::new(name, shape, || middle + random() * scale));
+    }
+    // What is left of the bias belongs to no tensor of this model.
+    all.retain(|tensor| !tensor.gguf.starts_with("blk.1.attn") || !tensor.gguf.ends_with(".bias"));
+    write_file(path, meta, &all);
+}
+
+/// Edge of a square of pixels that the projector looks at, and the values it makes of it.
+const PATCH: usize = 16;
+const SIGHT: usize = 32;
+/// Squares along the edge of an image as the projector knows them.
+const PLACES: usize = 4;
+
+/// Writes a projector for the models above.
+pub fn write_projector(path: &Path, seed: u64) {
     let mut meta = Gguf::default();
-    meta.text("general.architecture", "qwen2");
-    meta.number("qwen2.block_count", LAYERS);
-    meta.number("qwen2.context_length", CONTEXT);
-    meta.number("qwen2.embedding_length", HIDDEN);
-    meta.number("qwen2.feed_forward_length", INNER);
-    meta.number("qwen2.attention.head_count", HEADS);
-    meta.number("qwen2.attention.head_count_kv", KV_HEADS);
-    meta.entry("qwen2.attention.layer_norm_rms_epsilon", 6, &(EPS as f32).to_le_bytes());
-    meta.entry("qwen2.rope.freq_base", 6, &10000f32.to_le_bytes());
+    meta.text("general.architecture", "clip");
+    meta.text("clip.projector_type", "qwen3vl_merger");
+    meta.entry("clip.has_vision_encoder", 7, &[1]);
+    meta.entry("clip.use_gelu", 7, &[1]);
+    for (key, value) in [
+        ("image_size", PATCH * PLACES),
+        ("patch_size", PATCH),
+        ("embedding_length", SIGHT),
+        ("feed_forward_length", 2 * SIGHT),
+        ("projection_dim", HIDDEN),
+        ("block_count", 1),
+        ("attention.head_count", 2),
+        ("spatial_merge_size", 2),
+    ] {
+        meta.number(&format!("clip.vision.{key}"), value);
+    }
+    meta.entry("clip.vision.attention.layer_norm_epsilon", 6, &(EPS as f32).to_le_bytes());
+    for key in ["image_mean", "image_std"] {
+        meta.list(&format!("clip.vision.{key}"), 6, 3, [0.5f32; 3].iter().flat_map(|x| x.to_le_bytes()).collect());
+    }
+    let mut random = random(seed);
+    let mut all = Vec::new();
+    let patch = &[SIGHT, 3, PATCH, PATCH][..];
+    for (name, shape, middle, scale) in [
+        ("v.patch_embd.weight", patch, 0.0, 0.1),
+        ("v.patch_embd.weight.1", patch, 0.0, 0.1),
+        ("v.patch_embd.bias", &[SIGHT], 0.0, 0.1),
+        ("v.position_embd.weight", &[PLACES * PLACES, SIGHT], 0.0, 0.3),
+        ("v.blk.0.ln1.weight", &[SIGHT], 1.0, 0.2),
+        ("v.blk.0.ln1.bias", &[SIGHT], 0.0, 0.1),
+        ("v.blk.0.attn_qkv.weight", &[3 * SIGHT, SIGHT], 0.0, 0.3),
+        ("v.blk.0.attn_qkv.bias", &[3 * SIGHT], 0.0, 0.1),
+        ("v.blk.0.attn_out.weight", &[SIGHT, SIGHT], 0.0, 0.3),
+        ("v.blk.0.attn_out.bias", &[SIGHT], 0.0, 0.1),
+        ("v.blk.0.ln2.weight", &[SIGHT], 1.0, 0.2),
+        ("v.blk.0.ln2.bias", &[SIGHT], 0.0, 0.1),
+        ("v.blk.0.ffn_up.weight", &[2 * SIGHT, SIGHT], 0.0, 0.3),
+        ("v.blk.0.ffn_up.bias", &[2 * SIGHT], 0.0, 0.1),
+        ("v.blk.0.ffn_down.weight", &[SIGHT, 2 * SIGHT], 0.0, 0.3),
+        ("v.blk.0.ffn_down.bias", &[SIGHT], 0.0, 0.1),
+        ("v.post_ln.weight", &[SIGHT], 1.0, 0.2),
+        ("v.post_ln.bias", &[SIGHT], 0.0, 0.1),
+        ("mm.0.weight", &[4 * SIGHT, 4 * SIGHT], 0.0, 0.3),
+        ("mm.0.bias", &[4 * SIGHT], 0.0, 0.1),
+        ("mm.2.weight", &[HIDDEN, 4 * SIGHT], 0.0, 0.3),
+        ("mm.2.bias", &[HIDDEN], 0.0, 0.1),
+    ] {
+        all.push(Tensor::new(name, shape, || middle + random() * scale));
+    }
+    write_file(path, meta, &all);
+}
+
+/// A picture with stripes, as a BMP file. Another `seed` gives other stripes.
+pub fn picture(width: usize, height: usize, seed: usize) -> Vec<u8> {
+    let row = (width * 3).next_multiple_of(4);
+    let mut out = b"BM".to_vec();
+    for number in [54 + row * height, 0, 54, 40, width, height] {
+        out.extend((number as u32).to_le_bytes());
+    }
+    // One plane with 24 bits for each pixel, and defaults for the rest.
+    out.extend([1, 0, 24, 0]);
+    out.extend([0; 24]);
+    for y in 0..height {
+        let start = out.len();
+        let pixel = |x: usize| [(x * seed * 5) as u8, (y * (seed + 3)) as u8, (x * 3 + y * seed) as u8];
+        out.extend((0..width).flat_map(pixel));
+        out.resize(start + row, 0);
+    }
+    out
+}
+
+/// What the headers of all these models have in common.
+fn describe(architecture: &str) -> Gguf {
+    let mut meta = Gguf::default();
+    let key = |name: &str| format!("{architecture}.{name}");
+    meta.text("general.architecture", architecture);
+    meta.number(&key("block_count"), LAYERS);
+    meta.number(&key("context_length"), CONTEXT);
+    meta.number(&key("embedding_length"), HIDDEN);
+    meta.number(&key("feed_forward_length"), INNER);
+    meta.number(&key("attention.head_count"), HEADS);
+    meta.number(&key("attention.head_count_kv"), KV_HEADS);
+    meta.entry(&key("attention.layer_norm_rms_epsilon"), 6, &(EPS as f32).to_le_bytes());
+    meta.entry(&key("rope.freq_base"), 6, &10000f32.to_le_bytes());
     meta.text("tokenizer.ggml.model", "gpt2");
     meta.text("tokenizer.ggml.pre", "qwen2");
     let mut tokens = Vec::new();
@@ -196,15 +354,17 @@ pub fn write_gguf(path: &Path, seed: u64) {
     meta.number("tokenizer.ggml.bos_token_id", 258);
     meta.number("tokenizer.ggml.eos_token_id", 257);
     meta.entry("tokenizer.ggml.add_bos_token", 7, &[0]);
+    meta
+}
 
-    let tensors = tensors(seed, LAYERS);
+fn write_file(path: &Path, meta: Gguf, tensors: &[Tensor]) {
     let mut file = b"GGUF".to_vec();
     file.extend(3u32.to_le_bytes());
     file.extend((tensors.len() as u64).to_le_bytes());
     file.extend(meta.entries.to_le_bytes());
     file.extend(meta.bytes);
     let mut data: Vec<u8> = Vec::new();
-    for tensor in &tensors {
+    for tensor in tensors {
         Gguf::string(&mut file, &tensor.gguf);
         file.extend((tensor.shape.len() as u32).to_le_bytes());
         // GGUF names the length of a row first.
@@ -226,6 +386,7 @@ pub fn spec(format: ModelFormat, path: PathBuf) -> ModelSpec {
         architecture: "qwen2".into(),
         quantization: "F32".into(),
         path,
+        mmproj: None,
         total_bytes: 0,
         fingerprint: "1".into(),
         embeddings: false,
@@ -259,6 +420,7 @@ pub async fn collect(mut events: EventStream) -> Result<Answer, EngineError> {
             EngineEvent::Content(part) => text.push_str(&part),
             EngineEvent::Reasoning(part) => reasoning.push_str(&part),
             EngineEvent::ToolCall(call) => calls.push(call),
+            EngineEvent::ToolCallStart { .. } | EngineEvent::ToolCallDelta { .. } | EngineEvent::Progress(_) => {}
             EngineEvent::Finished(outcome) => return Ok(Answer { text, reasoning, calls, cached, outcome }),
         }
     }

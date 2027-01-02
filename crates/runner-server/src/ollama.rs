@@ -441,7 +441,9 @@ async fn answer(app: &Arc<App>, mut started: Started, streams: bool, shape: impl
         return Ok((headers, Json(shape.last(full, stats))).into_response());
     }
     Ok(stream(app, started, NDJSON, None, Vec::new(), move |event| match event {
-        Ok(EngineEvent::Started { .. }) => Vec::new(),
+        Ok(EngineEvent::Started { .. } | EngineEvent::Progress(_)) => Vec::new(),
+        // This API only knows whole calls.
+        Ok(EngineEvent::ToolCallStart { .. } | EngineEvent::ToolCallDelta { .. }) => Vec::new(),
         Ok(EngineEvent::Content(text)) => line(&shape.part(text, None, Vec::new())),
         Ok(EngineEvent::Reasoning(text)) => line(&shape.part(String::new(), Some(text), Vec::new())),
         Ok(EngineEvent::ToolCall(call)) => line(&shape.part(String::new(), None, vec![call_of(&call)])),

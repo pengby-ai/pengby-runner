@@ -69,6 +69,9 @@ pub enum Command {
         /// What to call it. The default follows the file name
         #[arg(long)]
         name: Option<String>,
+        /// The GGUF file that lets the model see images. One in the same folder is found if you import the folder
+        #[arg(long, value_name = "PATH")]
+        mmproj: Option<PathBuf>,
         /// Copy the files instead of linking to them
         #[arg(long)]
         copy: bool,
@@ -158,6 +161,10 @@ pub struct Serve {
     /// [default: q8 for long contexts and large models, otherwise f16]
     #[arg(long, env = "PENGBY_RUNNER_KV_PRECISION", value_name = "PRECISION", value_parser = kv_precision)]
     pub kv_precision: Option<KvPrecision>,
+    /// Load this model at the start. Until then `/health` answers 503, and if it fails the runner ends.
+    /// Can be given more than once
+    #[arg(long, env = "PENGBY_RUNNER_PRELOAD", value_name = "MODEL", value_delimiter = ',')]
+    pub preload: Vec<String>,
     /// A further name under which browsers may open the dashboard
     #[arg(long, env = "PENGBY_RUNNER_ALLOWED_HOSTS", value_name = "NAME", value_delimiter = ',')]
     pub allow_host: Vec<String>,
@@ -395,6 +402,9 @@ mod tests {
         // Servers for many users have more slots, unless someone wants another number.
         let config = serve(&[]).unwrap();
         assert_eq!((config.ggml.kv_precision, config.rack.slots > config.ggml.slots), (None, true));
+        assert!(config.preload.is_empty());
+        let config = serve(&["--preload", "a:1,b", "--preload", "hf:c/d", "--preload", ""]).unwrap();
+        assert_eq!(config.preload, ["a:1", "b", "hf:c/d"]);
         for wrong in [["--slots", "0"], ["--ctx-size", "1"], ["--kv-precision", "q5"]] {
             assert!(serve(&wrong).is_err(), "{wrong:?}");
         }

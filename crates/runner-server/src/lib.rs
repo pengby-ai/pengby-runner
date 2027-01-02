@@ -32,7 +32,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use error::Problem;
 use runner_cluster::{ChildProgram, Cluster, ClusterError};
-use runner_engine::{GgmlConfig, LaunchConfig, MlxConfig, RackConfig, WorkerKind};
+use runner_engine::{GgmlConfig, LaunchConfig, MlxConfig, RackConfig, RunOptions, WorkerKind};
 use runner_store::StoreError;
 use runner_store::hub::HubConfig;
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,8 @@ pub enum ServerError {
     NoLock { path: PathBuf, source: std::io::Error },
     #[error("a server without a token can only listen on this computer, not at {0}")]
     OpenToAll(IpAddr),
+    #[error("the model `{model}` could not be loaded at the start: {reason}")]
+    Preload { model: String, reason: String },
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -111,6 +113,8 @@ pub struct ServerConfig {
     pub program: ChildProgram,
     /// Ends the server when nobody has used it for this long. Zero never does.
     pub idle_exit: Option<Duration>,
+    /// Models to load at the start. The server is not ready before, and ends if one fails.
+    pub preload: Vec<String>,
 }
 
 /// The name of this computer, without its domain.
@@ -145,6 +149,7 @@ impl ServerConfig {
             },
             program,
             idle_exit: None,
+            preload: Vec::new(),
         }
     }
 }
@@ -185,7 +190,7 @@ pub struct Server {
     address: SocketAddr,
     cluster: Arc<Cluster>,
     stop: CancellationToken,
-    task: JoinHandle<()>,
+    task: JoinHandle<Result<()>>,
 }
 
 /// Makes sure that only one server uses a home folder. The system releases the lock when the
@@ -224,7 +229,8 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 impl Server {
-    /// Starts to listen. When this returns, requests are answered.
+    /// Starts to listen. When this returns, requests are answered. Models that are to be loaded at
+    /// the start may still take a while.
     pub async fn start(config: ServerConfig) -> Result<Self> {
         if !config.require_token && !config.listen.ip().is_loopback() {
             return Err(ServerError::OpenToAll(config.listen.ip()));
@@ -265,21 +271,28 @@ impl Server {
         if let Some(idle) = app.config.idle_exit.filter(|idle| !idle.is_zero()) {
             tokio::spawn(exit_when_idle(app.clone(), idle));
         }
+        let loading = (!app.config.preload.is_empty()).then(|| tokio::spawn(preload(app.clone())));
         let cluster = app.cluster.clone();
         let (stopping, abort) = (stop.clone(), serving.abort_handle());
         let task = tokio::spawn(async move {
             let mut serving = serving;
-            tokio::select! {
-                () = stopping.cancelled() => {}
-                _ = &mut serving => stopping.cancel(),
-            }
+            // Without connections both can be true at once, and a finished task must not be awaited again.
+            let served = tokio::select! {
+                () = stopping.cancelled() => false,
+                _ = &mut serving => true,
+            };
+            stopping.cancel();
             // Unloading ends all answers, so the connections can close.
             app.shut_down().await;
-            if tokio::time::timeout(GRACE, serving).await.is_err() {
+            if !served && tokio::time::timeout(GRACE, serving).await.is_err() {
                 abort.abort();
             }
             drop(announcement);
             drop(lock);
+            match loading {
+                Some(loading) => finished(loading).await,
+                None => Ok(()),
+            }
         });
         Ok(Self { address, cluster, stop, task })
     }
@@ -298,15 +311,55 @@ impl Server {
         self.stop.clone()
     }
 
-    /// Waits until the server has stopped and everything is saved.
-    pub async fn wait(self) {
-        let _ = self.task.await;
+    /// Waits until the server has stopped and everything is saved. Fails if it has stopped because
+    /// a model for the start could not be loaded.
+    pub async fn wait(self) -> Result<()> {
+        finished(self.task).await
     }
 
     pub async fn stop(self) {
         self.stop.cancel();
-        self.wait().await;
+        let _ = self.wait().await;
     }
+}
+
+/// What a task came to. A panic in it goes on here, so that it never passes for success.
+async fn finished(task: JoinHandle<Result<()>>) -> Result<()> {
+    match task.await {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        // Only a runtime that shuts down cancels it.
+        Err(_) => Ok(()),
+    }
+}
+
+/// Loads the models that the server starts with, one after the other.
+async fn preload(app: Arc<App>) -> Result<()> {
+    let _busy = app.busy();
+    // However this ends early, a server that can never become ready must not stay.
+    let stops = app.stop.clone().drop_guard();
+    for model in &app.config.preload {
+        let load = async {
+            let name = app.node.local_name(model).ok_or_else(|| Problem::unknown_model(model))?;
+            Ok::<_, Problem>(app.node.manager.preload(&app.node.spec(&name)?, RunOptions::default()).await?)
+        };
+        let loaded = tokio::select! {
+            // Whoever stops the server now has not found a mistake.
+            biased;
+            () = app.stop.cancelled() => return Ok(()),
+            loaded = load => loaded,
+        };
+        match loaded {
+            Ok(took) => tracing::info!(model, seconds = took.as_secs_f64(), "a model for the start is loaded"),
+            Err(Problem { message: reason, .. }) => {
+                tracing::error!(model, reason, "a model for the start could not be loaded, so the runner stops");
+                return Err(ServerError::Preload { model: model.clone(), reason });
+            }
+        }
+    }
+    stops.disarm();
+    app.ready.store(true, Ordering::Release);
+    Ok(())
 }
 
 async fn exit_when_idle(app: Arc<App>, idle: Duration) {
@@ -341,6 +394,15 @@ async fn note_use(State(app): State<Arc<App>>, request: Request, next: Next) -> 
 
 async fn healthy() -> Json<serde_json::Value> {
     Json(serde_json::json!({"status": "ok"}))
+}
+
+/// Unlike [`healthy`], this also asks whether the models for the start are loaded.
+async fn ready(State(app): State<Arc<App>>) -> (StatusCode, Json<serde_json::Value>) {
+    if app.ready.load(Ordering::Acquire) {
+        (StatusCode::OK, healthy().await)
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"status": "loading"})))
+    }
 }
 
 async fn unknown_route(request: Request) -> Response {
@@ -421,7 +483,7 @@ fn router(app: Arc<App>) -> Router {
         .merge(guarded)
         .merge(dashboard)
         .route("/healthz", get(healthy))
-        .route("/health", get(healthy))
+        .route("/health", get(ready))
         .fallback(unknown_route)
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(from_fn(auth::secure))

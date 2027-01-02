@@ -156,7 +156,7 @@ impl Node {
         best.or(copies.first()).copied()
     }
 
-    fn spec(&self, model: &str) -> Result<ModelSpec, EngineError> {
+    pub fn spec(&self, model: &str) -> Result<ModelSpec, EngineError> {
         if let Some(installed) = self.installed(model) {
             return ModelSpec::from_installed(&installed);
         }

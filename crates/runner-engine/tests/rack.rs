@@ -109,6 +109,12 @@ async fn tool_calls_arrive_whole_whoever_parses_them() {
     );
     assert_eq!((answer.calls[1].name.as_str(), answer.calls[1].arguments_json()), ("wait", "{}".into()));
     assert_eq!((answer.outcome.reason, answer.text.as_str()), (FinishReason::ToolCalls, ""));
+    // This worker makes two calls even if it is asked for one.
+    let mut one = names(&["look", "wait"]);
+    one["parallel_tool_calls"] = json!(false);
+    let answer = run(&*session, chat("call", one)).await.unwrap();
+    assert_eq!((answer.calls.len(), answer.outcome.reason), (1, FinishReason::ToolCalls));
+    assert_eq!((answer.calls[0].name.as_str(), &worker.last()["parallel_tool_calls"]), ("look", &json!(false)));
     // The worker has no parser for the model and passes on what it writes.
     let answer = run(&*session, chat("raw", names(&["look"]))).await.unwrap();
     assert_eq!((answer.reasoning.as_str(), answer.text.as_str()), ("plan", "ok"));

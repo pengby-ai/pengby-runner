@@ -38,6 +38,9 @@ pub struct Introduction {
 pub struct Generate {
     pub model: String,
     pub request: GenerateRequest,
+    /// The sender understands the parts of a call. Without this it only gets whole ones.
+    #[serde(default)]
+    pub call_parts: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

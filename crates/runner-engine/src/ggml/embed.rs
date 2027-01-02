@@ -66,8 +66,8 @@ pub(super) fn run(
         Ok(context) => context,
         Err(error) => return drop(ready.send(Err(error))),
     };
-    let info =
-        SessionInfo { memory_bytes: loaded.model.size() + loaded.plan.kv_bytes, context_length: limit, slots: 1 };
+    let memory_bytes = loaded.model.size() + loaded.plan.kv_bytes;
+    let info = SessionInfo { memory_bytes, context_length: limit, slots: 1, vision: false };
     let mut host = Host { model: &loaded.model, context, limit: limit as usize, center: architecture == "nomic-bert" };
     if ready.send(Ok(info)).is_err() {
         return;

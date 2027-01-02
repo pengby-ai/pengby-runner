@@ -145,9 +145,8 @@ fn reasoning_item(id: String, text: String) -> ResponsesTypedItem {
     ResponsesTypedItem::Reasoning { id: Some(id), summary: vec![ResponsesContentPart::SummaryText { text }] }
 }
 
-fn call_item(id: String, call: &ToolInvocation, arguments: String) -> ResponsesTypedItem {
-    let call_id = format!("call_{}", call.id);
-    ResponsesTypedItem::FunctionCall { id: Some(id), call_id, name: call.name.clone(), arguments }
+fn call_item(id: String, call: &str, name: String, arguments: String) -> ResponsesTypedItem {
+    ResponsesTypedItem::FunctionCall { id: Some(id), call_id: format!("call_{call}"), name, arguments, status: None }
 }
 
 fn close(response: &mut ResponseObject, outcome: &Outcome) {
@@ -189,7 +188,10 @@ pub(crate) async fn responses(
     if !text.is_empty() || calls.is_empty() {
         response.output.push(message_item(id("msg_"), text));
     }
-    response.output.extend(calls.iter().map(|call| call_item(id("fc_"), call, arguments(call))));
+    response.output.extend(calls.into_iter().map(|call| {
+        let arguments = arguments(&call);
+        call_item(id("fc_"), &call.id, call.name, arguments)
+    }));
     close(&mut response, &outcome);
     Ok((headers, Json(response)).into_response())
 }
@@ -198,6 +200,7 @@ pub(crate) async fn responses(
 enum Open {
     Reasoning { id: String, text: String },
     Message { id: String, text: String },
+    Call { id: String, call: String, name: String, arguments: String },
 }
 
 struct Writer {
@@ -295,6 +298,14 @@ impl Writer {
                 });
                 message_item(id, text)
             }
+            // Something else follows, or nothing, so it was not written to its end.
+            Some(Open::Call { id, call, name, arguments }) => {
+                let mut item = call_item(id, &call, name, arguments);
+                if let ResponsesTypedItem::FunctionCall { status, .. } = &mut item {
+                    *status = Some(ResponseStatus::Incomplete);
+                }
+                item
+            }
         };
         self.add(out, item);
     }
@@ -305,26 +316,44 @@ impl Writer {
         self.send(out, |sequence_number| ResponsesEvent::OutputItemDone { sequence_number, output_index, item });
     }
 
-    fn call(&mut self, out: &mut Vec<u8>, call: &ToolInvocation) {
+    fn begin_call(&mut self, out: &mut Vec<u8>, call: String, name: String) {
         self.finish_item(out);
-        let (output_index, item_id, arguments) = (self.index(), id("fc_"), arguments(call));
-        let item = call_item(item_id.clone(), call, String::new());
+        let (output_index, id) = (self.index(), id("fc_"));
+        let item = call_item(id.clone(), &call, name.clone(), String::new());
         self.send(out, |sequence_number| ResponsesEvent::OutputItemAdded { sequence_number, output_index, item });
-        let (id, delta) = (item_id.clone(), arguments.clone());
+        self.open = Some(Open::Call { id, call, name, arguments: String::new() });
+    }
+
+    fn write_arguments(&mut self, out: &mut Vec<u8>, delta: String) {
+        let output_index = self.index();
+        let Some(Open::Call { id, arguments, .. }) = &mut self.open else { return };
+        arguments.push_str(&delta);
+        let item_id = id.clone();
         self.send(out, |sequence_number| ResponsesEvent::FunctionCallArgumentsDelta {
             sequence_number,
-            item_id: id,
+            item_id,
             output_index,
             delta,
         });
-        let (id, done) = (item_id.clone(), arguments.clone());
+    }
+
+    /// Ends a call, or sends all of it if it did not come in parts.
+    fn call(&mut self, out: &mut Vec<u8>, made: ToolInvocation) {
+        if !matches!(self.open, Some(Open::Call { .. })) {
+            let arguments = arguments(&made);
+            self.begin_call(out, made.id, made.name);
+            self.write_arguments(out, arguments);
+        }
+        let output_index = self.index();
+        let Some(Open::Call { id, call, name, arguments }) = self.open.take() else { return };
+        let (item_id, done) = (id.clone(), arguments.clone());
         self.send(out, |sequence_number| ResponsesEvent::FunctionCallArgumentsDone {
             sequence_number,
-            item_id: id,
+            item_id,
             output_index,
             arguments: done,
         });
-        self.add(out, call_item(item_id, call, arguments));
+        self.add(out, call_item(id, &call, name, arguments));
     }
 }
 
@@ -338,10 +367,12 @@ fn stream_events(app: &Arc<App>, started: Started, response: ResponseObject) -> 
     stream(app, started, "text/event-stream", Some(": still working\n\n"), first, move |event| {
         let mut out = Vec::new();
         match event {
-            Ok(EngineEvent::Started { .. }) => {}
+            Ok(EngineEvent::Started { .. } | EngineEvent::Progress(_)) => {}
             Ok(EngineEvent::Reasoning(text)) => writer.write(&mut out, true, text),
             Ok(EngineEvent::Content(text)) => writer.write(&mut out, false, text),
-            Ok(EngineEvent::ToolCall(call)) => writer.call(&mut out, &call),
+            Ok(EngineEvent::ToolCallStart { id, name, .. }) => writer.begin_call(&mut out, id, name),
+            Ok(EngineEvent::ToolCallDelta { arguments, .. }) => writer.write_arguments(&mut out, arguments),
+            Ok(EngineEvent::ToolCall(call)) => writer.call(&mut out, call),
             Ok(EngineEvent::Finished(outcome)) => {
                 writer.finish_item(&mut out);
                 close(&mut writer.response, &outcome);

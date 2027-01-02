@@ -103,6 +103,9 @@ pub struct LoadedModel {
     pub memory_bytes: u64,
     pub context_length: u32,
     pub slots: u32,
+    /// Requests may have images.
+    #[serde(default)]
+    pub vision: bool,
     pub active_requests: u32,
     pub loaded_at_ms: i64,
     pub last_used_ms: i64,
@@ -369,6 +372,9 @@ pub struct ImportModel {
     pub id: Option<String>,
     #[serde(default)]
     pub link: bool,
+    /// The GGUF file that lets the model see images, if it is not in the same folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj: Option<String>,
 }
 
 // ---------------------------------------------------------------- settings

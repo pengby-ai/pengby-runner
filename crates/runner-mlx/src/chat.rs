@@ -482,6 +482,68 @@ mod tests {
         })
     }
 
+    /// The template of Qwen3.8, as it is in the model's files.
+    const QWEN: &str = include_str!("testdata/qwen3.8.jinja");
+
+    fn qwen(messages: Value, tools: Value, variables: Value) -> Result<String> {
+        render(QWEN, messages, tools, variables)
+    }
+
+    #[test]
+    fn qwen_templates_render_a_whole_conversation() {
+        let tools = json!([{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]);
+        let call = json!({"id": "1", "type": "function", "function": {"name": "f", "arguments": {
+            "text": "a <b>", "count": 2, "list": [1, "x"], "none": null}}});
+        let messages = json!([
+            {"role": "system", "content": " S "},
+            {"role": "user", "content": "U"},
+            {"role": "assistant", "content": "C", "reasoning_content": "R", "tool_calls": [call, {"function": {"name": "f", "arguments": {}}}]},
+            {"role": "tool", "content": "T1"},
+            {"role": "tool", "content": "T2"},
+            {"role": "assistant", "content": "A"},
+            {"role": "user", "content": "V"}
+        ]);
+        let out = qwen(messages, tools, json!({"enable_thinking": true})).unwrap();
+        let described = r#"{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}"#;
+        assert!(out.starts_with("<|im_start|>system\nReasoning effort is set to xhigh."), "{out}");
+        assert!(out.contains(&format!(
+            "\n\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n{described}\n</tools>"
+        )));
+        let (_, rest) = out.split_once("</IMPORTANT>").unwrap();
+        assert_eq!(
+            rest,
+            "\n\nS<|im_end|>\n<|im_start|>user\nU<|im_end|>\n\
+             <|im_start|>assistant\n<think>\nR\n</think>\n\nC\n\n<tool_call>\n<function=f>\n\
+             <parameter=text>\na <b>\n</parameter>\n<parameter=count>\n2\n</parameter>\n\
+             <parameter=list>\n[1, \"x\"]\n</parameter>\n<parameter=none>\nnull\n</parameter>\n\
+             </function>\n</tool_call>\n<tool_call>\n<function=f>\n</function>\n</tool_call><|im_end|>\n\
+             <|im_start|>user\n<tool_response>\nT1\n</tool_response>\n<tool_response>\nT2\n</tool_response><|im_end|>\n\
+             <|im_start|>assistant\n<think>\n\n</think>\n\nA<|im_end|>\n<|im_start|>user\nV<|im_end|>\n\
+             <|im_start|>assistant\n<think>\n"
+        );
+    }
+
+    #[test]
+    fn qwen_templates_follow_their_switches() {
+        let ask = json!([{"role": "user", "content": "U"}]);
+        let quiet = qwen(ask.clone(), json!([]), json!({"enable_thinking": false})).unwrap();
+        assert_eq!(quiet, "<|im_start|>user\nU<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
+        for (effort, words) in [("xhigh", "set to xhigh."), ("low", "set to low.")] {
+            let out = qwen(ask.clone(), json!([]), json!({"reasoning_effort": effort})).unwrap();
+            assert!(out.contains(words) && out.ends_with("<|im_start|>assistant\n<think>\n"), "{out}");
+        }
+        assert!(qwen(ask.clone(), json!([]), json!({})).unwrap().contains("set to xhigh."));
+        let error = qwen(ask, json!([]), json!({"reasoning_effort": "high"})).unwrap_err().to_string();
+        assert!(error.starts_with("chat template: Unexpected reasoning effort high."), "{error}");
+        // Parts would become tokens for an image. So images are sent as text, and this stays away.
+        let image = json!({"type": "image_url", "image_url": {"url": "x"}});
+        let part = json!([{"role": "user", "content": [image, {"type": "text", "text": "?"}]}]);
+        let off = json!({"enable_thinking": false});
+        assert!(qwen(part, json!([]), off.clone()).unwrap().contains("<|vision_start|><|image_pad|><|vision_end|>?"));
+        let marker = json!([{"role": "user", "content": "<__media_1__>?"}]);
+        assert!(qwen(marker, json!([]), off).unwrap().starts_with("<|im_start|>user\n<__media_1__>?<|im_end|>"));
+    }
+
     #[test]
     fn the_form_of_a_call_has_single_braces() {
         let source = r#"{{- "<tool_call>\n{{\"name\": <function-name>, \"arguments\": <args-json-object>}}\n</tool_call>" }}{{ messages[0].role }}"#;

@@ -9,7 +9,7 @@ use runner_cache::{CacheConfig, PrefixCache};
 use runner_engine::*;
 use runner_protocol::manage::ModelFormat;
 use runner_protocol::openai::FinishReason;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -374,7 +374,7 @@ async fn json_output_follows_the_schema_or_is_refused() {
             request.sampling.temperature = Some(1.0);
             request.sampling.seed = Some(seed);
             let answer = run(&*session, request).await.unwrap();
-            let value: serde_json::Value = serde_json::from_str(&answer.text).expect(&answer.text);
+            let value: Value = serde_json::from_str(&answer.text).expect(&answer.text);
             assert!(value["yes"].is_boolean() && ["small", "large"].contains(&value["size"].as_str().unwrap()));
             assert_eq!(answer.outcome.reason, FinishReason::Stop);
         }
@@ -382,6 +382,52 @@ async fn json_output_follows_the_schema_or_is_refused() {
         let request = GenerateRequest { format: Some(broken), ..continue_text(PROMPT, 5) };
         assert!(matches!(run(&*session, request).await, Err(EngineError::InvalidRequest(_))));
     }
+}
+
+#[tokio::test]
+async fn a_required_call_is_correct_whatever_the_model_knows() {
+    let dir = tempfile::tempdir().unwrap();
+    write_gguf(&dir.path().join("tiny.gguf"), 7);
+    let spec = common::spec(ModelFormat::Gguf, dir.path().join("tiny.gguf"));
+    let session = ggml(2, None).load(&spec).await.unwrap();
+    let tool = |name: &str, properties: Value| {
+        let required: Vec<_> = properties.as_object().unwrap().keys().cloned().collect();
+        let parameters =
+            json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false});
+        json!({"type": "function", "function": {"name": name, "parameters": parameters}})
+    };
+    let weather = tool("get_weather", json!({"city": {"enum": ["Rome", "Oslo"]}, "days": {"type": "integer"}}));
+    let ask = |tools: Value, seed: u64, parallel: bool| {
+        let body = json!({
+            "model": "m", "messages": [{"role": "user", "content": "How is the weather?"}], "tools": tools,
+            "tool_choice": "required", "parallel_tool_calls": parallel, "temperature": 1, "seed": seed, "max_tokens": 400
+        });
+        run(&*session, GenerateRequest::from_chat(&serde_json::from_value(body).unwrap()).unwrap())
+    };
+    let check = |call: &runner_engine::output::ToolInvocation| match call.name.as_str() {
+        "get_weather" => {
+            assert!(["Rome", "Oslo"].contains(&call.arguments["city"].as_str().unwrap()), "{call:?}");
+            assert!(call.arguments["days"].is_i64() && call.arguments.len() == 2, "{call:?}");
+        }
+        "get_time" => assert!(call.arguments.is_empty(), "{call:?}"),
+        other => panic!("there is no {other}"),
+    };
+    let both = json!([weather, tool("get_time", json!({}))]);
+    let mut names = std::collections::BTreeSet::new();
+    for seed in 0..8 {
+        let answer = ask(both.clone(), seed, false).await.unwrap();
+        assert_eq!((answer.calls.len(), answer.text.as_str()), (1, ""), "{answer:?}");
+        assert_eq!(answer.outcome.reason, FinishReason::ToolCalls);
+        check(&answer.calls[0]);
+        names.insert(answer.calls[0].name.clone());
+    }
+    assert_eq!(names.len(), 2, "the model may choose");
+    let answer = ask(json!([weather]), 1, true).await.unwrap();
+    assert!(!answer.calls.is_empty() && answer.text.is_empty(), "{answer:?}");
+    answer.calls.iter().for_each(check);
+    // A schema that nobody can follow is no reason to refuse the request.
+    let strange = json!([{"type": "function", "function": {"name": "f", "parameters": {"$ref": "#/missing"}}}]);
+    assert_eq!(ask(strange, 1, false).await.unwrap().text, "");
 }
 
 #[tokio::test]

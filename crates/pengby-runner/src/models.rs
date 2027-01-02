@@ -277,11 +277,19 @@ pub async fn unload(context: &Context, model: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn import(context: &Context, path: &Path, name: Option<String>, copy: bool) -> Result<()> {
+pub async fn import(
+    context: &Context,
+    path: &Path,
+    name: Option<String>,
+    mmproj: Option<&Path>,
+    copy: bool,
+) -> Result<()> {
     // The runner has another working folder.
-    let path = std::fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let path = path.to_str().ok_or("the path has characters that cannot be sent")?.to_owned();
-    let request = ImportModel { path, id: name, link: !copy };
+    let whole = |path: &Path| -> Result<String> {
+        let path = std::fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(path.to_str().ok_or("the path has characters that cannot be sent")?.to_owned())
+    };
+    let request = ImportModel { path: whole(path)?, id: name, link: !copy, mmproj: mmproj.map(whole).transpose()? };
     let answer = context.connect().await?.post("/models/import", &request).await?;
     if context.json {
         show::json(&answer);

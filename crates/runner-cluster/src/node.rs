@@ -956,7 +956,7 @@ impl Cluster {
     ) -> Result<ManagedStream, EngineError> {
         let running = Running::new(link);
         let gone = link.gone();
-        let body = Generate { model: model.to_owned(), request: request.clone() };
+        let body = Generate { model: model.to_owned(), request: request.clone(), call_parts: true };
         let sent = link.request(reqwest::Method::POST, wire::GENERATE, |http| http.json(&body));
         let response = tokio::select! {
             response = sent => response.map_err(|error| as_engine_error(link, error))?,
@@ -1454,7 +1454,7 @@ async fn generate(State(cluster): State<Arc<Cluster>>, Json(body): Json<Generate
             let mut headers = HeaderMap::new();
             headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/x-ndjson"));
             headers.insert(ENGINE_HEADER, header::HeaderValue::from_static(stream.engine().as_str()));
-            (headers, Body::from_stream(Lines { stream, _guard: guard })).into_response()
+            (headers, Body::from_stream(Lines { stream, call_parts: body.call_parts, _guard: guard })).into_response()
         }
         Err(error) => refuse_engine(error),
     }
@@ -1463,6 +1463,7 @@ async fn generate(State(cluster): State<Arc<Cluster>>, Json(body): Json<Generate
 /// The events of a request, one in each line.
 struct Lines {
     stream: ManagedStream,
+    call_parts: bool,
     _guard: DropGuard,
 }
 
@@ -1473,17 +1474,19 @@ impl Stream for Lines {
         mut self: Pin<&mut Self>,
         context: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
-        self.stream.poll_next_unpin(context).map(|next| {
-            let line = next.map(|item| match item {
-                Ok(event) => Line::Event(event),
-                Err(error) => Line::Error(error),
-            });
-            line.map(|line| {
-                let mut bytes = serde_json::to_vec(&line).expect("events are plain data");
-                bytes.push(b'\n');
-                Ok(bytes.into())
-            })
-        })
+        loop {
+            let line = match std::task::ready!(self.stream.poll_next_unpin(context)) {
+                None => return std::task::Poll::Ready(None),
+                Some(Ok(EngineEvent::ToolCallStart { .. } | EngineEvent::ToolCallDelta { .. })) if !self.call_parts => {
+                    continue;
+                }
+                Some(Ok(event)) => Line::Event(event),
+                Some(Err(error)) => Line::Error(error),
+            };
+            let mut bytes = serde_json::to_vec(&line).expect("events are plain data");
+            bytes.push(b'\n');
+            return std::task::Poll::Ready(Some(Ok(bytes.into())));
+        }
     }
 }
 
@@ -1531,6 +1534,8 @@ async fn finish(Extension(caller): Extension<Caller>, Path(transfer): Path<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use runner_engine::Prompt;
+    use runner_engine::output::ToolInvocation;
 
     struct Idle(ModelLibrary);
 
@@ -1641,5 +1646,29 @@ mod tests {
             "total_memory_bytes":2,"models":[],"active_requests":0},"peers":[]}"#;
         let state: PeerState = serde_json::from_str(old).unwrap();
         assert!(state.addresses.is_empty() && !state.snapshot.mlx_available);
+        // Its requests say nothing about the parts of a call either.
+        let asked =
+            Generate { model: "m".into(), request: GenerateRequest::new(Prompt::Text("x".into())), call_parts: true };
+        let mut old = serde_json::to_value(asked).unwrap();
+        old.as_object_mut().unwrap().remove("call_parts").unwrap();
+        assert!(!serde_json::from_value::<Generate>(old).unwrap().call_parts);
+    }
+
+    #[tokio::test]
+    async fn only_who_understands_the_parts_of_a_call_gets_them() {
+        let events = [
+            EngineEvent::Started { prompt_tokens: 1, cached_tokens: 0 },
+            EngineEvent::ToolCallStart { index: 0, id: "1".into(), name: "f".into() },
+            EngineEvent::ToolCallDelta { index: 0, arguments: "{}".into() },
+            EngineEvent::ToolCall(ToolInvocation::new("f", serde_json::Map::new())),
+        ];
+        for (call_parts, expected) in [(true, 4), (false, 2)] {
+            let events = Box::pin(futures_util::stream::iter(events.clone().map(Ok)));
+            let stream = ManagedStream::from_peer(events, "m", EngineKind::Ggml, "p", None);
+            let lines = Lines { stream, call_parts, _guard: CancellationToken::new().drop_guard() };
+            let lines: Vec<_> = lines.map(|line| String::from_utf8(line.unwrap().to_vec()).unwrap()).collect().await;
+            assert_eq!(lines.len(), expected);
+            assert!(lines[0].contains("started") && lines[expected - 1].contains("\"tool_call\""), "{lines:?}");
+        }
     }
 }

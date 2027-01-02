@@ -36,7 +36,9 @@ pub(crate) async fn collect(started: &mut Started) -> Result<Full, Problem> {
     let (mut text, mut reasoning, mut calls) = (String::new(), String::new(), Vec::new());
     while let Some(event) = started.events.next().await {
         match event? {
-            EngineEvent::Started { .. } => {}
+            EngineEvent::Started { .. } | EngineEvent::Progress(_) => {}
+            // The whole call follows.
+            EngineEvent::ToolCallStart { .. } | EngineEvent::ToolCallDelta { .. } => {}
             EngineEvent::Content(part) => text.push_str(&part),
             EngineEvent::Reasoning(part) => reasoning.push_str(&part),
             EngineEvent::ToolCall(call) => calls.push(call),

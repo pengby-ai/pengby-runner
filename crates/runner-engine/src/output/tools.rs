@@ -1,9 +1,11 @@
 //! Finds tool calls in the forms that different model families write them.
 
+use super::live::{LiveCall, Step};
 use super::{Marker, Piece, find_marker};
 use runner_protocol::{anthropic, openai};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// A call the model asks for.
@@ -67,35 +69,53 @@ struct Form {
     loose: bool,
     /// Empty if the call goes on until the output ends.
     close: &'static str,
-    read: fn(&str) -> Option<Vec<ToolInvocation>>,
+    /// Calls are passed on while they are written, if they have the usual order.
+    live: bool,
+    read: Read,
 }
 
 const FORMS: [Form; 8] = [
-    Form { open: "<tool_call>", loose: false, close: "</tool_call>", read: read_tagged },
-    Form { open: "<|tool_call|>", loose: false, close: "<|/tool_call|>", read: read_json },
-    Form { open: "<|tool_call>", loose: false, close: "<tool_call|>", read: read_gemma },
-    Form { open: "[TOOL_CALLS]", loose: false, close: "", read: read_mistral },
-    Form { open: "<|python_tag|>", loose: false, close: "", read: read_json },
+    Form { live: true, ..strict("<tool_call>", "</tool_call>", read_json) },
+    Form { live: true, ..strict("<|tool_call|>", "<|/tool_call|>", read_json) },
+    strict("<|tool_call>", "<tool_call|>", read_gemma),
+    strict("[TOOL_CALLS]", "", read_mistral),
+    strict("<|python_tag|>", "", read_json),
     // Qwen 2.5 Coder often writes these two in place of its tag. A string in JSON cannot hold a
     // line break, so the fence that ends the block is never part of an argument.
-    Form { open: "```json", loose: true, close: "\n```", read: read_json },
-    Form { open: "<tools>", loose: true, close: "</tools>", read: read_json },
+    loose("```json", "\n```", read_json),
+    loose("<tools>", "</tools>", read_json),
     // Phi says what it is going to do, and then writes the list without any tag.
-    Form { open: LISTED, loose: true, close: "", read: |rest| read_json(&format!("{LISTED}{rest}")) },
+    loose(LISTED, "", |rest| read_json(&format!("{LISTED}{rest}"))),
 ];
 const LISTED: &str = "[{\"name\"";
 
 /// Llama models write a call as bare JSON, without any tag, and Phi a list of them.
-const BARE: Form = Form { open: "", loose: true, close: "", read: read_json };
+const BARE: Form = loose("", "", read_json);
 
 /// Qwen 2.5 Coder makes up tags such as `<response>` to put around a call.
-const WRAPPED: Form = Form { open: "", loose: true, close: "", read: read_wrapped };
+const WRAPPED: Form = loose("", "", read_wrapped);
+
+type Read = fn(&str) -> Option<Vec<ToolInvocation>>;
+
+const fn strict(open: &'static str, close: &'static str, read: Read) -> Form {
+    Form { open, loose: false, close, live: false, read }
+}
+
+const fn loose(open: &'static str, close: &'static str, read: Read) -> Form {
+    Form { open, loose: true, close, live: false, read }
+}
 
 pub struct ToolScanner {
     names: Vec<String>,
+    /// What the parameters of each tool look like, where that is known.
+    schemas: HashMap<String, Value>,
     held: String,
     /// The form of the call that is being read.
     inside: Option<&'static Form>,
+    /// Reads that call as long as it can be passed on early.
+    live: Option<LiveCall>,
+    /// How many calls have begun.
+    begun: u32,
     /// The white space before that call. It is only shown if it was no call after all.
     blank: String,
     /// Nothing but white space so far.
@@ -103,8 +123,17 @@ pub struct ToolScanner {
 }
 
 impl ToolScanner {
-    pub fn new(names: Vec<String>) -> Self {
-        Self { names, held: String::new(), inside: None, blank: String::new(), at_start: true }
+    pub fn new(names: Vec<String>, schemas: HashMap<String, Value>) -> Self {
+        Self {
+            names,
+            schemas,
+            held: String::new(),
+            inside: None,
+            live: None,
+            begun: 0,
+            blank: String::new(),
+            at_start: true,
+        }
     }
 
     pub fn push(&mut self, text: &str) -> Vec<Piece> {
@@ -117,6 +146,12 @@ impl ToolScanner {
     pub fn finish(&mut self) -> Vec<Piece> {
         let mut out = Vec::new();
         let rest = std::mem::take(&mut self.held);
+        if let Some(mut live) = self.live.take()
+            && live.finish(&rest, &mut out)
+        {
+            self.inside = None;
+            return out;
+        }
         match self.inside.take() {
             Some(form) => self.close(form, &rest, "", &mut out),
             None => out.push(Piece::Content(rest)),
@@ -124,7 +159,26 @@ impl ToolScanner {
         out
     }
 
+    /// Passes on a call that came in one piece.
+    pub fn whole(&mut self, call: ToolInvocation) -> Piece {
+        self.begun += 1;
+        Piece::ToolCall(call)
+    }
+
     fn step(&mut self, out: &mut Vec<Piece>) -> bool {
+        if let Some(mut live) = self.live.take() {
+            let step = live.step(&mut self.held, &self.schemas, out);
+            self.begun = live.begun();
+            match step {
+                Step::Whole => self.held.insert_str(0, &live.into_text()),
+                Step::Closed => {
+                    self.inside = None;
+                    self.blank.clear();
+                }
+                Step::Wait | Step::Again => self.live = Some(live),
+            }
+            return !matches!(step, Step::Wait);
+        }
         if let Some(form) = self.inside {
             if form.close.is_empty() {
                 return false;
@@ -176,6 +230,7 @@ impl ToolScanner {
         self.blank = self.held.drain(..blank).collect();
         self.held.drain(..marker.len());
         self.inside = FORMS.iter().find(|form| form.open == marker);
+        self.live = self.inside.filter(|form| form.live).map(|form| LiveCall::new(form.close, self.begun));
         true
     }
 
@@ -185,7 +240,7 @@ impl ToolScanner {
             .filter(|calls| !calls.is_empty() && (!form.loose || calls.iter().all(|c| self.names.contains(&c.name))));
         let blank = std::mem::take(&mut self.blank);
         match calls {
-            Some(calls) => out.extend(calls.into_iter().map(Piece::ToolCall)),
+            Some(calls) => out.extend(calls.into_iter().map(|call| self.whole(call))),
             // Never drop output: what cannot be read as a call is shown as it was written.
             None => out.push(Piece::Content(format!("{blank}{}{body}{end}", form.open))),
         }
@@ -193,7 +248,7 @@ impl ToolScanner {
 }
 
 /// Reads calls written as JSON: one object, a list, or several objects in a row.
-fn read_json(text: &str) -> Option<Vec<ToolInvocation>> {
+pub(super) fn read_json(text: &str) -> Option<Vec<ToolInvocation>> {
     let mut calls = Vec::new();
     let mut rest = text.trim();
     while !rest.is_empty() {
@@ -255,28 +310,6 @@ fn as_arguments(value: Value) -> Option<Map<String, Value>> {
         Value::String(text) => serde_json::from_str(&text).ok(),
         _ => None,
     }
-}
-
-/// `<tool_call>` holds JSON, or in newer Qwen coder models a small XML form.
-fn read_tagged(text: &str) -> Option<Vec<ToolInvocation>> {
-    let Some(mut rest) = text.trim().strip_prefix("<function=") else { return read_json(text) };
-    let (name, tail) = rest.split_once('>')?;
-    rest = tail;
-    let mut arguments = Map::new();
-    while let Some(at) = rest.find("<parameter=") {
-        let (key, tail) = rest[at + "<parameter=".len()..].split_once('>')?;
-        // The closing tag is sometimes missing. The next parameter then ends the value.
-        let ends = ["</parameter>", "<parameter=", "</function>"].iter().filter_map(|end| tail.find(end));
-        let end = ends.min().unwrap_or(tail.len());
-        let value = &tail[..end];
-        let value = value.strip_prefix('\n').unwrap_or(value);
-        let value = value.strip_suffix('\n').unwrap_or(value);
-        // Values have no quotes, so only what is clearly JSON counts as something else.
-        let typed = serde_json::from_str(value).ok().filter(|v: &Value| !v.is_string());
-        arguments.insert(key.trim().to_owned(), typed.unwrap_or_else(|| Value::String(value.to_owned())));
-        rest = &tail[end..];
-    }
-    Some(vec![ToolInvocation::new(name.trim(), arguments)])
 }
 
 /// `[TOOL_CALLS]` holds a JSON list, or in newer models `name[ARGS]{…}` for each call.

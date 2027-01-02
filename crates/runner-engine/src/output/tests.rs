@@ -10,14 +10,44 @@ fn run_in_pieces(options: &ParserOptions, text: &str, size: usize) -> (Vec<Piece
         out.extend(parser.push(&chunk.iter().collect::<String>()));
     }
     out.extend(parser.finish());
-    // IDs are random, so they are left out of the comparison.
-    for piece in &mut out {
-        if let Piece::ToolCall(call) = piece {
-            assert_eq!(call.id.len(), 24);
-            call.id.clear();
+    (merge(whole_calls(out)), parser.stopped_by().map(str::to_owned))
+}
+
+/// Checks that the parts of each call add up to it, and leaves them out. So are the IDs, which
+/// are random.
+fn whole_calls(pieces: Vec<Piece>) -> Vec<Piece> {
+    let (mut out, mut calls, mut begun) = (Vec::new(), 0, None);
+    for piece in pieces {
+        match piece {
+            Piece::ToolCallStart { index, id, name } => {
+                assert_eq!(index, calls, "calls are counted");
+                calls += 1;
+                begun = Some((id, name, String::new()));
+            }
+            Piece::ToolCallDelta { index, arguments } => {
+                assert_eq!(index, calls - 1, "only the last call goes on");
+                begun.as_mut().expect("a call begins with its name").2.push_str(&arguments);
+            }
+            Piece::ToolCall(mut call) => {
+                assert_eq!(call.id.len(), 24);
+                match begun.take() {
+                    Some((id, name, arguments)) => {
+                        assert_eq!((&id, &name), (&call.id, &call.name));
+                        assert_eq!(
+                            serde_json::from_str::<Map<_, _>>(&arguments).unwrap(),
+                            call.arguments,
+                            "{arguments}"
+                        );
+                    }
+                    None => calls += 1,
+                }
+                call.id.clear();
+                out.push(Piece::ToolCall(call));
+            }
+            other => out.push(other),
         }
     }
-    (merge(out), parser.stopped_by().map(str::to_owned))
+    out
 }
 
 /// Checks that the result is the same however the text is cut.
@@ -157,6 +187,160 @@ fn coder_models_write_parameters_as_tags() {
     let text = "<tool_call>\n<function=f>\n<parameter=path>\na b.txt\n</parameter>\n<parameter=text>\nline 1\n\nline 3\n</parameter>\n<parameter=n>\n3\n</parameter>\n<parameter=o>{\"a\": true}</parameter>\n<parameter=quoted>\"x\"</parameter>\n</function>\n</tool_call>";
     let expected = json!({"path": "a b.txt", "text": "line 1\n\nline 3", "n": 3, "o": {"a": true}, "quoted": "\"x\""});
     assert_eq!(pieces(&with_tools(), text), [call("f", expected)]);
+}
+
+/// A tool whose parameters have types.
+fn with_schemas() -> ParserOptions {
+    let properties = json!({
+        "text": {"type": "string"}, "unit": {"enum": ["1", "2"]}, "n": {"type": "integer"},
+        "tags": {"type": "array"}, "maybe": {"type": ["string", "null"]}
+    });
+    let schemas = HashMap::from([("f".to_owned(), json!({"type": "object", "properties": properties}))]);
+    ParserOptions { schemas, ..with_tools() }
+}
+
+fn tagged(name: &str, parameters: &[(&str, &str)]) -> String {
+    let parameters = parameters.iter().map(|(key, value)| format!("<parameter={key}>\n{value}\n</parameter>\n"));
+    format!("<tool_call>\n<function={name}>\n{}</function>\n</tool_call>", parameters.collect::<String>())
+}
+
+/// What the parser has after each character, as the JSON of the last call so far.
+fn arguments_after(options: &ParserOptions, text: &str) -> Vec<(char, String)> {
+    let (mut parser, mut arguments) = (OutputParser::new(options.clone()), String::new());
+    let mut out = Vec::new();
+    for c in text.chars() {
+        for piece in parser.push(&c.to_string()) {
+            match piece {
+                Piece::ToolCallStart { .. } => arguments.clear(),
+                Piece::ToolCallDelta { arguments: part, .. } => arguments.push_str(&part),
+                _ => {}
+            }
+        }
+        out.push((c, arguments.clone()));
+    }
+    out
+}
+
+#[test]
+fn the_type_of_a_parameter_decides_how_its_value_is_read() {
+    let text = tagged("f", &[("text", "42"), ("unit", "1"), ("n", "-7"), ("tags", "[\"a\", 1]"), ("maybe", "null")]);
+    let expected = json!({"text": "42", "unit": "1", "n": -7, "tags": ["a", 1], "maybe": null});
+    assert_eq!(pieces(&with_schemas(), &text), [call("f", expected)]);
+    // Nothing is known about the parameters of this one.
+    let text = tagged("weather", &[("text", "42"), ("city", "Rome"), ("on", "true")]);
+    assert_eq!(pieces(&with_schemas(), &text), [call("weather", json!({"text": 42, "city": "Rome", "on": true}))]);
+}
+
+#[test]
+fn parts_of_a_call_add_up_whatever_it_contains() {
+    for text in [
+        "a \"quoted\" \\ back\\slash\ttab",
+        "line 1\n\n  line 3\n",
+        "\n",
+        "",
+        "Größe 日本 🙂 \u{1}",
+        "if a < b { </div> } </param <parameter <",
+        "{\"name\": \"f\"}",
+    ] {
+        let calls = format!("{}\n{}", tagged("f", &[("text", text), ("n", "1")]), tagged("f", &[]));
+        let expected = [call("f", json!({"text": text, "n": 1})), call("f", json!({}))];
+        assert_eq!(pieces(&with_schemas(), &calls), expected, "{text:?}");
+        // The same as JSON, which is passed on as it was written.
+        let written = json!({"name": "f", "arguments": {"text": text, "a": [{"b": {}}, "]}"]}});
+        let expected = [call("f", json!({"text": text, "a": [{"b": {}}, "]}"]}))];
+        for open in [("<tool_call>", "</tool_call>"), ("<|tool_call|>", "<|/tool_call|>")] {
+            let text = format!("{}\n{written:#}\n{}", open.0, open.1);
+            assert_eq!(pieces(&with_schemas(), &text), expected, "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_call_is_passed_on_while_it_is_written() {
+    let text = tagged("f", &[("n", "12"), ("text", "Hi < you\nall")]);
+    let seen = arguments_after(&with_schemas(), &text);
+    let after = |end: &str| seen[text.find(end).unwrap() + end.len() - 1].1.as_str();
+    assert_eq!(after("<function=f>"), "");
+    // A number is only known at its end, but text is shown at once.
+    assert_eq!(after("<parameter=n>\n12"), "{\"n\":");
+    assert_eq!(after("<parameter=n>\n12\n</parameter>"), "{\"n\":12");
+    assert_eq!(after("<parameter=text>\nH"), "{\"n\":12,\"text\":\"H");
+    // This could still become the end of the value.
+    assert_eq!(after("Hi <"), "{\"n\":12,\"text\":\"Hi ");
+    assert_eq!(after("Hi < "), "{\"n\":12,\"text\":\"Hi < ");
+    assert_eq!(after("you\nall"), "{\"n\":12,\"text\":\"Hi < you\\nall");
+    assert_eq!(after("</function>"), "{\"n\":12,\"text\":\"Hi < you\\nall\"}");
+
+    let text = "<tool_call>\n{\"name\": \"f\", \"arguments\": {\"a\": \"xyz\"}}\n</tool_call>";
+    let seen = arguments_after(&with_schemas(), text);
+    assert_eq!(seen[text.find('y').unwrap()].1, "{\"a\": \"xy");
+    // The name comes as soon as it is complete.
+    let mut parser = OutputParser::new(with_schemas());
+    let first = parser.push("<tool_call>\n<function=f>");
+    assert!(matches!(&first[..], [Piece::ToolCallStart { index: 0, name, .. }] if name == "f"), "{first:?}");
+}
+
+#[test]
+fn a_call_that_is_cut_off_has_no_end() {
+    let call = tagged("f", &[("text", "Hi")]);
+    let end = |text: &str| {
+        let mut parser = OutputParser::new(with_schemas());
+        let mut out = parser.push(text);
+        out.extend(parser.finish());
+        let sent = out.iter().filter_map(|piece| match piece {
+            Piece::ToolCallDelta { arguments, .. } => Some(arguments.as_str()),
+            _ => None,
+        });
+        let (sent, done) = (sent.collect::<String>(), out.iter().any(|piece| matches!(piece, Piece::ToolCall(_))));
+        assert!(!out.iter().any(|piece| matches!(piece, Piece::Content(_))), "{out:?}");
+        (sent, done)
+    };
+    assert_eq!(end(call.split("\n</tool_call>").next().unwrap()), ("{\"text\":\"Hi\"}".into(), true));
+    assert_eq!(end(call.split("</function>").next().unwrap()), ("{\"text\":\"Hi\"".into(), false));
+    assert_eq!(end(call.split("\n</parameter>").next().unwrap()), ("{\"text\":\"Hi".into(), false));
+    assert_eq!(end("<tool_call>{\"name\": \"f\", \"arguments\": {\"a\": tr"), ("{\"a\": tr".into(), false));
+    // Nothing was passed on yet, so this is shown.
+    for start in ["<tool_call>\n<function=", "<tool_call>\n<function=f", "<tool_call>{\"name\": \"f\""] {
+        assert_eq!(pieces(&with_schemas(), start), [content(start)]);
+    }
+}
+
+#[test]
+fn what_turns_out_to_be_no_call_is_still_shown() {
+    for text in [
+        "<tool_call>\n<function=f>\n<parameter=te\nxt>\na\n</parameter>\n</function>\n</tool_call>",
+        "<tool_call>{\"name\": \"f\", \"arguments\": {\"a\": nothing}}</tool_call>",
+        "<tool_call>{\"name\": \"f\", \"arguments\": {\"a\": \"</tool_call> is how it ends.\n",
+    ] {
+        for size in [1, 4, usize::MAX] {
+            let mut parser = OutputParser::new(with_schemas());
+            let chars: Vec<char> = text.chars().collect();
+            let mut out: Vec<_> = chars
+                .chunks(size.min(chars.len()))
+                .flat_map(|part| parser.push(&part.iter().collect::<String>()))
+                .collect();
+            out.extend(parser.finish());
+            let shown = out.iter().filter_map(|piece| match piece {
+                Piece::Content(text) => Some(text.as_str()),
+                _ => None,
+            });
+            assert_eq!(shown.collect::<String>(), text, "in pieces of {size}");
+            assert!(!out.iter().any(|piece| matches!(piece, Piece::ToolCall(_))), "{out:?}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_ends_with_its_first_call_if_only_one_is_wanted() {
+    let one = ParserOptions { single_call: true, ..with_schemas() };
+    let first = tagged("f", &[("n", "1")]);
+    let made = || call("f", json!({"n": 1}));
+    let twice = format!("I will look.\n{first}\n{first}\nDone.");
+    assert_eq!(pieces(&one, &twice), [content("I will look."), made()]);
+    assert_eq!(pieces(&with_schemas(), &twice), [content("I will look."), made(), made(), content("\nDone.")]);
+    let listed = "<tool_call>[{\"name\": \"f\", \"arguments\": {\"n\": 1}}, {\"name\": \"weather\"}]</tool_call>";
+    assert_eq!(pieces(&one, listed), [made()]);
+    assert_eq!(pieces(&one, "no call"), [content("no call")]);
 }
 
 #[test]

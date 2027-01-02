@@ -61,7 +61,7 @@ impl Family {
         // An imported model can have any name. `llama`, `qwen2` and `phi3` say too little.
         match plain(&model.architecture).as_str() {
             "gptoss" => Some(Self::GptOss),
-            "qwen3" | "qwen3moe" => Some(qwen3),
+            "qwen3" | "qwen3moe" | "qwen35" | "qwen35moe" => Some(qwen3),
             "gemma3" | "gemma3text" | "gemma4" | "gemma4text" => Some(Self::Gemma),
             "mistral" | "mistral3" | "ministral" | "ministral3" => Some(Self::Mistral),
             "smollm3" => Some(Self::SmolLm3),
@@ -266,6 +266,8 @@ mod tests {
         assert_eq!(of("hf:openai/gpt-oss-120b", "gpt_oss"), Some(Family::GptOss));
         // Only the file knows what these are.
         assert_eq!(of("my-model", "qwen3_moe"), Some(Family::Qwen3));
+        assert_eq!(of("my-model", "qwen35"), Some(Family::Qwen3));
+        assert_eq!(of("my-model", "qwen35moe"), Some(Family::Qwen3));
         assert_eq!(of("my-model", "gemma3_text"), Some(Family::Gemma));
         for architecture in ["llama", "qwen2", "phi3", ""] {
             assert_eq!(of("my-model", architecture), None, "{architecture}");

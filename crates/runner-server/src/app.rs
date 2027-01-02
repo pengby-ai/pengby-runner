@@ -21,7 +21,7 @@ use runner_store::library::ModelLibrary;
 use runner_store::pull::{ModelPuller, PullOptions};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -41,6 +41,8 @@ pub(crate) struct App {
     pub started: Instant,
     pub started_at_ms: i64,
     pub stop: CancellationToken,
+    /// The models that the runner starts with are loaded.
+    pub ready: AtomicBool,
     /// Two benchmarks at once would measure each other.
     pub bench: tokio::sync::Mutex<()>,
     /// What was set in the file and what is set for this run only.
@@ -117,6 +119,7 @@ impl App {
         Ok(Arc::new(Self {
             puller: Arc::new(ModelPuller::new(hub, library, DownloadOptions::default())),
             settings: Mutex::new((saved, config.overrides.clone())),
+            ready: AtomicBool::new(config.preload.is_empty()),
             config,
             auth,
             node,

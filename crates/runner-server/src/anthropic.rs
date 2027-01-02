@@ -125,8 +125,8 @@ fn stop_reason(outcome: &Outcome) -> StopReason {
     }
 }
 
-fn tool_use(call: &ToolInvocation, input: Value) -> ContentBlock {
-    ContentBlock::ToolUse { id: format!("toolu_{}", call.id), name: call.name.clone(), input, cache_control: None }
+fn tool_use(id: &str, name: &str, input: Value) -> ContentBlock {
+    ContentBlock::ToolUse { id: format!("toolu_{id}"), name: name.to_owned(), input, cache_control: None }
 }
 
 pub(crate) async fn messages(State(app): State<Arc<App>>, Body(request): Body<MessagesRequest>) -> Response {
@@ -169,7 +169,7 @@ async fn complete(app: &Arc<App>, mut started: Started, shows_thoughts: bool) ->
     if !text.is_empty() {
         content.push(ContentBlock::text(text));
     }
-    content.extend(calls.iter().map(|call| tool_use(call, Value::Object(call.arguments.clone()))));
+    content.extend(calls.into_iter().map(|call| tool_use(&call.id, &call.name, Value::Object(call.arguments))));
     let cached = outcome.usage.prompt_tokens_details.map_or(0, |details| details.cached_tokens);
     let usage = MessagesUsage {
         input_tokens: outcome.usage.prompt_tokens.saturating_sub(cached),
@@ -190,6 +190,7 @@ enum Open {
     Nothing,
     Thinking,
     Text,
+    Call,
 }
 
 /// Numbers the blocks of an answer, and closes each before the next one begins.
@@ -211,31 +212,35 @@ impl Blocks {
         }
     }
 
+    fn begin(&mut self, out: &mut Vec<u8>, kind: Open, content_block: ContentBlock) {
+        self.close(out);
+        Self::send(out, &StreamEvent::ContentBlockStart { index: self.next, content_block });
+        self.open = kind;
+    }
+
     fn delta(&mut self, out: &mut Vec<u8>, kind: Open, text: String) {
         if self.open != kind {
-            self.close(out);
             let content_block = match kind {
                 Open::Thinking => ContentBlock::Thinking { thinking: String::new(), signature: String::new() },
                 _ => ContentBlock::text(""),
             };
-            Self::send(out, &StreamEvent::ContentBlockStart { index: self.next, content_block });
-            self.open = kind;
+            self.begin(out, kind, content_block);
         }
         let delta = match kind {
             Open::Thinking => BlockDelta::ThinkingDelta { thinking: text },
+            Open::Call => BlockDelta::InputJsonDelta { partial_json: text },
             _ => BlockDelta::TextDelta { text },
         };
         Self::send(out, &StreamEvent::ContentBlockDelta { index: self.next, delta });
     }
 
+    /// Ends a call, or sends all of it if it did not come in parts.
     fn call(&mut self, out: &mut Vec<u8>, call: &ToolInvocation) {
+        if self.open != Open::Call {
+            self.begin(out, Open::Call, tool_use(&call.id, &call.name, json!({})));
+            self.delta(out, Open::Call, arguments(call));
+        }
         self.close(out);
-        let index = self.next;
-        self.next += 1;
-        Self::send(out, &StreamEvent::ContentBlockStart { index, content_block: tool_use(call, json!({})) });
-        let delta = BlockDelta::InputJsonDelta { partial_json: arguments(call) };
-        Self::send(out, &StreamEvent::ContentBlockDelta { index, delta });
-        Self::send(out, &StreamEvent::ContentBlockStop { index });
     }
 }
 
@@ -252,10 +257,14 @@ fn stream_events(app: &Arc<App>, started: Started, shows_thoughts: bool) -> Resp
     stream(app, started, "text/event-stream", Some(PING), first, move |event| {
         let mut out = Vec::new();
         match event {
-            Ok(EngineEvent::Started { .. }) => {}
+            Ok(EngineEvent::Started { .. } | EngineEvent::Progress(_)) => {}
             Ok(EngineEvent::Reasoning(text)) if shows_thoughts => blocks.delta(&mut out, Open::Thinking, text),
             Ok(EngineEvent::Reasoning(_)) => {}
             Ok(EngineEvent::Content(text)) => blocks.delta(&mut out, Open::Text, text),
+            Ok(EngineEvent::ToolCallStart { id, name, .. }) => {
+                blocks.begin(&mut out, Open::Call, tool_use(&id, &name, json!({})));
+            }
+            Ok(EngineEvent::ToolCallDelta { arguments, .. }) => blocks.delta(&mut out, Open::Call, arguments),
             Ok(EngineEvent::ToolCall(call)) => blocks.call(&mut out, &call),
             Ok(EngineEvent::Finished(outcome)) => {
                 blocks.close(&mut out);

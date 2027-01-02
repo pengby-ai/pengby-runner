@@ -117,6 +117,14 @@ print(reply.choices[0].message.content)
 
 Anthropic Messages API (`/v1/messages`), Ollama API (`/api/chat`, `/api/generate`, `/api/tags`, `/api/show`, `/api/pull`, `/api/embed`), llama-server compatible `/health`, `/props`, `/slots`, and Prometheus `/metrics` are all served from the same port.
 
+GGUF models can also see. Import one together with its vision projector, and all of these APIs accept images as base64 data (addresses are never fetched):
+
+```sh
+pengby-runner import ./model-Q4_K_M.gguf --name my-model:27b --mmproj ./mmproj-F16.gguf
+```
+
+A projector in the same folder is found by itself if you import the whole folder.
+
 ## Embedded Dashboard
 
 One binary ships a full dark and light web dashboard at `/ui` — Models & Hub with live fit ratings, interactive Playground with thinking & tool inspection, Activity & Benchmarks with cache hit rates, Cluster pairing, Cache controls, and API snippets.
@@ -225,6 +233,9 @@ For high-concurrency production racks, run `pengby-runner` with multi-GPU GGML o
 # Multi-GPU GGML with 16 concurrent slots and Q8 KV cache
 pengby-runner serve --engine ggml --slots 16 --ctx-size 32768 --kv-precision q8
 
+# Load a model before the first request: /health answers 503 until it is ready, /healthz always 200
+pengby-runner serve --preload qwen3:32b --keep-alive forever
+
 # Or manage / proxy a vLLM or SGLang worker behind the same API and dashboard
 pengby-runner serve --engine vllm --vllm-url http://127.0.0.1:8000
 ```
@@ -247,7 +258,7 @@ cargo build --release --bin pengby-runner
 # Linux NVIDIA CUDA (portable static CUDA binary)
 cargo build --release --bin pengby-runner --features cuda
 
-# Run the full test suite (434 unit & integration tests on Apple silicon)
+# Run the full test suite (473 unit & integration tests on Apple silicon)
 cargo test --workspace
 ```
 

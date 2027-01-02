@@ -22,7 +22,22 @@ pub enum EngineEvent {
     },
     Reasoning(String),
     Content(String),
+    /// A call begins whose arguments come in pieces. `index` counts the calls of an answer. One
+    /// that is cut off has no `ToolCall`.
+    ToolCallStart {
+        index: u32,
+        id: String,
+        name: String,
+    },
+    /// The next part of the JSON with the arguments of the call that began last.
+    ToolCallDelta {
+        index: u32,
+        arguments: String,
+    },
+    /// A complete call. It has the ID it began with, or it comes without a beginning.
     ToolCall(ToolInvocation),
+    /// The timings so far, ahead of each part of the answer. Only for requests that want it.
+    Progress(Timings),
     Finished(Outcome),
 }
 
@@ -43,6 +58,9 @@ pub struct SessionInfo {
     pub context_length: u32,
     /// How many requests the model works on at the same time.
     pub slots: u32,
+    /// Requests may have images.
+    #[serde(default)]
+    pub vision: bool,
 }
 
 /// Loads models. One engine can have any number of models loaded.

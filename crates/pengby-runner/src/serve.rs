@@ -27,6 +27,9 @@ pub fn config(home: PathBuf, args: &Serve) -> Result<ServerConfig> {
     config.require_token = !args.no_auth;
     config.names.clone_from(&args.allow_host);
     config.idle_exit = args.idle_exit;
+    // An empty variable in a service file stands for no model.
+    let preload = args.preload.iter().map(|model| model.trim()).filter(|model| !model.is_empty());
+    config.preload = preload.map(str::to_owned).collect();
     if let Some(dir) = &args.models_dir {
         config.models_dir = std::path::absolute(dir)?;
     }
@@ -112,8 +115,7 @@ pub async fn serve(home: &Path, args: &Serve, json: bool) -> Result<()> {
         let client = crate::client::Client::find(home).await?.ok_or("the runner does not answer")?;
         browse(&client, false).await?;
     }
-    server.wait().await;
-    Ok(())
+    Ok(server.wait().await?)
 }
 
 /// Ctrl-C, or what a service manager sends. On Windows also Ctrl-Break, and the end of the console

@@ -2,6 +2,7 @@
 
 use crate::{EngineError, Result};
 use runner_protocol::manage::{InstalledModel, ModelFormat, ModelSource};
+use runner_store::hub::is_mmproj_name;
 use runner_store::library::file_of;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -16,6 +17,10 @@ pub struct ModelSpec {
     pub quantization: String,
     /// The first GGUF file, or the folder of an MLX model.
     pub path: PathBuf,
+    /// The GGUF file that turns images into input for the model.
+    #[serde(default)]
+    pub mmproj: Option<PathBuf>,
+    /// Of all files together.
     pub total_bytes: u64,
     /// Changes whenever the weights do, even if the name stays the same.
     pub fingerprint: String,
@@ -27,14 +32,16 @@ impl ModelSpec {
     pub fn from_installed(model: &InstalledModel) -> Result<Self> {
         let failed = |reason: String| EngineError::Load { model: model.id.clone(), reason };
         let dir = PathBuf::from(&model.path);
-        let path = match model.format {
-            ModelFormat::Mlx => dir,
+        let find = |name: &str| file_of(model, name).map_err(|e| failed(e.to_string()));
+        let (path, mmproj) = match model.format {
+            ModelFormat::Mlx => (dir, None),
             ModelFormat::Gguf => {
-                // The parts of a split model are numbered, so the first name is the first part.
                 let names = model.files.iter().map(|file| file.name.as_str());
-                let first = names.filter(|name| name.to_ascii_lowercase().ends_with(".gguf")).min();
-                let first = first.ok_or_else(|| failed("it has no GGUF file".into()))?;
-                file_of(model, first).map_err(|e| failed(e.to_string()))?
+                let names = names.filter(|name| name.to_ascii_lowercase().ends_with(".gguf"));
+                let (projectors, parts): (Vec<&str>, Vec<&str>) = names.partition(|name| is_mmproj_name(name));
+                // The parts of a split model are numbered, so the first name is the first part.
+                let first = parts.into_iter().min().ok_or_else(|| failed("it has no GGUF file".into()))?;
+                (find(first)?, projectors.into_iter().min().map(find).transpose()?)
             }
         };
         let fingerprint = match &model.source {
@@ -48,6 +55,7 @@ impl ModelSpec {
             architecture: model.architecture.clone(),
             quantization: model.quantization.clone(),
             path,
+            mmproj,
             total_bytes: model.total_bytes,
             embeddings: model.capabilities.embeddings,
         })
@@ -69,6 +77,7 @@ impl ModelSpec {
             architecture: String::new(),
             quantization: String::new(),
             path: PathBuf::new(),
+            mmproj: None,
             total_bytes: 0,
             fingerprint: String::new(),
             embeddings: false,
@@ -110,6 +119,26 @@ mod tests {
         assert_eq!(spec.path, dir.path());
         assert!(ModelSpec::from_installed(&installed(dir.path(), ModelFormat::Gguf, &["README.md"])).is_err());
         assert!(ModelSpec::from_installed(&installed(dir.path(), ModelFormat::Gguf, &["../x.gguf"])).is_err());
+    }
+
+    #[test]
+    fn a_projector_is_never_taken_for_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        // In the order of the alphabet, the projectors come first.
+        let names = ["RVN-Q4_K_M.gguf", "RVN-Q4_K_M-x.mmproj-Q8_0.gguf", "README.md"];
+        let spec = ModelSpec::from_installed(&installed(dir.path(), ModelFormat::Gguf, &names)).unwrap();
+        assert_eq!(spec.path, dir.path().join(names[0]));
+        assert_eq!(spec.mmproj, Some(dir.path().join(names[1])));
+        let model = installed(dir.path(), ModelFormat::Gguf, &["m.gguf"]);
+        assert_eq!(ModelSpec::from_installed(&model).unwrap().mmproj, None);
+        assert!(ModelSpec::from_installed(&installed(dir.path(), ModelFormat::Gguf, &["mmproj-F16.gguf"])).is_err());
+        let outside = installed(dir.path(), ModelFormat::Gguf, &["m.gguf", "../mmproj-F16.gguf"]);
+        assert!(ModelSpec::from_installed(&outside).is_err());
+
+        // Another version of the runner may send a description without this field.
+        let mut sent = serde_json::to_value(&spec).unwrap();
+        sent.as_object_mut().unwrap().remove("mmproj");
+        assert_eq!(serde_json::from_value::<ModelSpec>(sent).unwrap(), ModelSpec { mmproj: None, ..spec });
     }
 
     #[cfg(unix)]

@@ -10,6 +10,10 @@
 //! how much runs at once. All engines produce the same [`EngineEvent`] stream, with
 //! reasoning and tool calls already separated from the answer.
 
+// The helpers of the tests see this crate from the outside.
+#[cfg(test)]
+extern crate self as runner_engine;
+
 mod child;
 mod defaults;
 pub mod ggml;
@@ -17,6 +21,7 @@ pub mod isolated;
 pub mod manager;
 pub mod mlx;
 pub mod output;
+mod parameters;
 mod prefix;
 mod prompt;
 pub mod rack;

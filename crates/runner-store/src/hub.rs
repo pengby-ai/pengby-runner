@@ -642,6 +642,14 @@ pub(crate) fn gguf_stem(name: &str) -> Option<&str> {
     name.rsplit_once('.').filter(|(_, extension)| extension.eq_ignore_ascii_case("gguf")).map(|(stem, _)| stem)
 }
 
+/// Whether a GGUF file is a vision projector, by its name. It turns images into something that a
+/// model can read, and is no model itself.
+pub fn is_mmproj_name(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+    gguf_stem(&base).is_some()
+        && (base.starts_with("mmproj") || [".mmproj", "-mmproj", "_mmproj"].iter().any(|mark| base.contains(mark)))
+}
+
 /// Splits `name-00001-of-00003.gguf` into its stem, part number and part count.
 pub(crate) fn split_part(name: &str) -> Option<(&str, u32, u32)> {
     let stem = gguf_stem(name)?;
@@ -656,7 +664,7 @@ fn gguf_sets(files: &[RemoteFile]) -> Vec<(String, Vec<RemoteFile>)> {
     let mut sets: Vec<(String, Vec<RemoteFile>)> = Vec::new();
     for file in files.iter().filter(|f| gguf_stem(&f.name).is_some()) {
         let base = file.name.rsplit('/').next().unwrap_or(&file.name).to_ascii_lowercase();
-        if base.starts_with("mmproj") || base.contains("imatrix") {
+        if is_mmproj_name(&base) || base.contains("imatrix") {
             continue;
         }
         match split_part(&file.name) {
@@ -731,6 +739,27 @@ mod tests {
         let error = choose(&files, Some("Q4_K")).err().unwrap().to_string();
         assert!(error.contains("m-Q8_0"), "{error}");
         assert!(choose(&["mmproj-F16.gguf"], None).is_err());
+    }
+
+    #[test]
+    fn projectors_are_told_from_models() {
+        for name in [
+            "mmproj-Qwen3.8-27B-Q8_0.gguf",
+            "RVN-Q4_K_M-multilingual.mmproj-Qwen3.8-27B-Q8_0.gguf",
+            "mmproj-BF16.gguf",
+            "MMPROJ-F16.GGUF",
+            "gemma-3-4b-it-mmproj.gguf",
+            "model_mmproj_f16.gguf",
+            "vision/mmproj-F16.gguf",
+        ] {
+            assert!(is_mmproj_name(name), "{name}");
+        }
+        for name in
+            ["RVN-Q4_K_M-multilingual.gguf", "mmproj.json", "mmproj-F16.safetensors", "ammproj.gguf", "mmproj/m.gguf"]
+        {
+            assert!(!is_mmproj_name(name), "{name}");
+        }
+        assert_eq!(names(&choose(&["m-Q4_K_M.gguf", "m.mmproj-Q4_K_M.gguf"], None).unwrap().files), ["m-Q4_K_M.gguf"]);
     }
 
     #[test]

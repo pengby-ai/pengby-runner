@@ -148,7 +148,8 @@ impl ModelSession for MlxSession {
                 "JSON output is enforced by the ggml engine only; use the GGUF variant of this model".into(),
             ));
         }
-        let (turn, stream) = Turn::new(cancel);
+        let (mut turn, stream) = Turn::new(cancel);
+        turn.report_progress(request.progress);
         self.worker.submit(Job { request, turn })?;
         Ok(stream)
     }
@@ -231,7 +232,7 @@ fn run(
     let supported = model.config().context_length;
     let context = config.context_length.map_or(supported, |wanted| wanted.min(supported));
     let slots = config.slots.max(1);
-    let info = SessionInfo { memory_bytes: model.memory_bytes(), context_length: context, slots };
+    let info = SessionInfo { memory_bytes: model.memory_bytes(), context_length: context, slots, vision: false };
     if ready.send(Ok(info)).is_err() {
         return;
     }
@@ -318,6 +319,10 @@ impl<'m> Host<'m> {
             let tokens = match prepared.input {
                 Input::Tokens(tokens) => tokens,
                 Input::Text { text, add_special } => self.model.codec().encode(&text, add_special).map_err(runtime)?,
+                // No marker was given for images, so none gets this far.
+                Input::Multimodal { .. } => {
+                    return Err(EngineError::InvalidRequest("image input is not supported by this model".into()));
+                }
             };
             if tokens.is_empty() {
                 return Err(EngineError::InvalidRequest("the prompt is empty".into()));

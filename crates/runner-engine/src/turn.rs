@@ -21,14 +21,17 @@ pub(crate) struct Turn {
     cached_tokens: u64,
     generated: usize,
     called_tools: bool,
+    /// A call has begun and is not complete.
+    open_call: bool,
     /// The stop sequence that a backend has found itself.
     stopped_by: Option<String>,
+    progress: bool,
 }
 
 /// Why a request ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum End {
-    /// The model said so, or a stop sequence came up.
+    /// The model said so, a stop sequence came up, or the only call that was allowed is made.
     Stop,
     Length,
 }
@@ -48,9 +51,16 @@ impl Turn {
             cached_tokens: 0,
             generated: 0,
             called_tools: false,
+            open_call: false,
             stopped_by: None,
+            progress: false,
         };
         (turn, stream(receiver, cancel.drop_guard()))
+    }
+
+    /// Reports the timings so far ahead of each part of the answer.
+    pub fn report_progress(&mut self, wanted: bool) {
+        self.progress = wanted;
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -78,7 +88,7 @@ impl Turn {
     pub fn token(&mut self, text: &str) -> Option<End> {
         self.count_token();
         self.text(text);
-        if self.parser.as_ref().is_some_and(|p| p.stopped_by().is_some()) {
+        if self.parser.as_ref().is_some_and(OutputParser::is_complete) {
             Some(End::Stop)
         } else if self.generated >= self.max_tokens {
             Some(End::Length)
@@ -107,6 +117,8 @@ impl Turn {
             self.event(match piece {
                 Piece::Reasoning(text) => EngineEvent::Reasoning(text),
                 Piece::Content(text) => EngineEvent::Content(text),
+                Piece::ToolCallStart { index, id, name } => EngineEvent::ToolCallStart { index, id, name },
+                Piece::ToolCallDelta { index, arguments } => EngineEvent::ToolCallDelta { index, arguments },
                 Piece::ToolCall(call) => EngineEvent::ToolCall(call),
             });
         }
@@ -119,14 +131,25 @@ impl Turn {
 
     /// Reports something that the backend has parsed itself.
     pub fn event(&mut self, event: EngineEvent) {
-        self.called_tools |= matches!(event, EngineEvent::ToolCall(_));
+        match &event {
+            EngineEvent::ToolCallStart { .. } => self.open_call = true,
+            EngineEvent::ToolCall(_) => (self.called_tools, self.open_call) = (true, false),
+            _ => {}
+        }
+        if self.progress {
+            self.send(EngineEvent::Progress(self.timings(&self.usage())));
+        }
         self.send(event);
     }
 
     /// Ends the request.
     pub fn finish(self, end: End) {
-        let usage = Usage::new(self.prompt_tokens, self.generated as u64, self.cached_tokens);
+        let usage = self.usage();
         self.finish_with(end, usage);
+    }
+
+    fn usage(&self) -> Usage {
+        Usage::new(self.prompt_tokens, self.generated as u64, self.cached_tokens)
     }
 
     /// Like [`Turn::finish`], with token counts from a backend that does its own counting.
@@ -135,6 +158,8 @@ impl Turn {
         let pieces = self.parser.as_mut().map(OutputParser::finish).unwrap_or_default();
         self.pieces(pieces);
         let reason = match end {
+            // Whoever runs the calls must know that the last one is not complete.
+            End::Length if self.open_call => FinishReason::Length,
             _ if self.called_tools => FinishReason::ToolCalls,
             End::Stop => FinishReason::Stop,
             End::Length => FinishReason::Length,
@@ -173,6 +198,8 @@ impl Turn {
             prefill_tps: rate(usage.prompt_tokens.saturating_sub(cached), (first - began).as_secs_f64()),
             // The first token comes out of the prompt, so it does not count here.
             decode_tps: rate(usage.completion_tokens.saturating_sub(1), first.elapsed().as_secs_f64()),
+            // A backend that does its own counting tells the number only at the end.
+            predicted_n: Some(usage.completion_tokens).filter(|count| self.progress && *count > 0),
         }
     }
 }
@@ -221,6 +248,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn progress_counts_tokens_and_not_the_parts_of_the_answer() {
+        let (mut turn, stream) = begin(ParserOptions { stop: vec!["ab!".into()], ..Default::default() }, 100);
+        turn.report_progress(true);
+        // The first two could still become the stop sequence, so they come with the third.
+        for text in ["a", "b", "c", "d"] {
+            turn.token(text);
+        }
+        turn.finish(End::Stop);
+        let events: Vec<_> = stream.map(Result::unwrap).collect().await;
+        let mut shown = Vec::new();
+        for event in &events {
+            match event {
+                EngineEvent::Progress(timings) => shown.push(timings.predicted_n.unwrap().to_string()),
+                EngineEvent::Content(text) => shown.push(text.clone()),
+                EngineEvent::Finished(outcome) => assert_eq!(outcome.timings.predicted_n, Some(4)),
+                _ => {}
+            }
+        }
+        assert_eq!(shown, ["3", "abc", "4", "d"]);
+    }
+
+    #[tokio::test]
     async fn the_token_limit_and_tool_calls_set_the_reason() {
         let (mut turn, stream) = begin(ParserOptions::default(), 2);
         assert_eq!((turn.token("a"), turn.token("b")), (None, Some(End::Length)));
@@ -235,6 +284,81 @@ mod tests {
         assert!(
             matches!(stream.collect::<Vec<_>>().await.pop(), Some(Ok(EngineEvent::Finished(o))) if o.reason == FinishReason::ToolCalls)
         );
+    }
+
+    const CALL: &str = "<tool_call>\n<function=f>\n<parameter=a>\n1\n</parameter>\n</function>\n</tool_call>";
+
+    /// The events after the first one, without the IDs, and the reason.
+    async fn events(stream: EventStream) -> (Vec<EngineEvent>, FinishReason) {
+        let mut events: Vec<_> = stream.map(Result::unwrap).skip(1).collect().await;
+        let Some(EngineEvent::Finished(outcome)) = events.pop() else { panic!("the last event ends the request") };
+        for event in &mut events {
+            match event {
+                EngineEvent::ToolCallStart { id, .. } => id.clear(),
+                EngineEvent::ToolCall(call) => call.id.clear(),
+                _ => {}
+            }
+        }
+        (events, outcome.reason)
+    }
+
+    fn tools(single_call: bool) -> ParserOptions {
+        ParserOptions { tools: vec!["f".into()], single_call, ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn a_call_that_is_cut_off_is_no_reason_to_run_tools() {
+        let second = CALL.split("1\n").next().unwrap();
+        for (text, end, calls, expected) in [
+            (CALL.to_owned(), End::Stop, 1, FinishReason::ToolCalls),
+            // The limit may come right after the last word.
+            (CALL.to_owned(), End::Length, 1, FinishReason::ToolCalls),
+            (CALL.replace("\n</tool_call>", ""), End::Length, 1, FinishReason::ToolCalls),
+            (second.to_owned(), End::Length, 0, FinishReason::Length),
+            (second.to_owned(), End::Stop, 0, FinishReason::Stop),
+            (format!("{CALL}\n{second}"), End::Length, 1, FinishReason::Length),
+            ("<tool_call>{\"name\": \"f\", \"arguments\": {\"a\": ".to_owned(), End::Length, 0, FinishReason::Length),
+        ] {
+            let (mut turn, stream) = begin(tools(false), 100);
+            for part in text.split_inclusive('\n') {
+                assert_eq!(turn.token(part), None, "{text}");
+            }
+            turn.finish(end);
+            let (events, reason) = events(stream).await;
+            let complete = events.iter().filter(|event| matches!(event, EngineEvent::ToolCall(_))).count();
+            assert_eq!((complete, reason), (calls, expected), "{text}");
+            assert!(!events.iter().any(|event| matches!(event, EngineEvent::Content(_))), "{events:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_with_one_call_ends_with_it() {
+        let (mut turn, stream) = begin(tools(true), 100);
+        let (start, rest) = CALL.split_at(CALL.find("</function>").unwrap());
+        assert_eq!(turn.token(start), None);
+        assert_eq!(turn.token(rest), Some(End::Stop));
+        turn.text(CALL);
+        turn.finish(End::Stop);
+        let (events, reason) = events(stream).await;
+        let count = |wanted: fn(&EngineEvent) -> bool| events.iter().filter(|event| wanted(event)).count();
+        assert_eq!(count(|event| matches!(event, EngineEvent::ToolCallStart { .. })), 1);
+        assert_eq!(count(|event| matches!(event, EngineEvent::ToolCall(_))), 1);
+        assert_eq!(reason, FinishReason::ToolCalls);
+    }
+
+    #[tokio::test]
+    async fn progress_comes_before_each_part_of_a_call() {
+        let (mut turn, stream) = begin(tools(false), 100);
+        turn.report_progress(true);
+        for part in CALL.split_inclusive('\n') {
+            turn.token(part);
+        }
+        turn.finish(End::Stop);
+        let (events, _) = events(stream).await;
+        assert!(events.iter().any(|event| matches!(event, EngineEvent::ToolCallDelta { .. })));
+        for pair in events.chunks(2) {
+            assert!(matches!(pair, [EngineEvent::Progress(_), event] if !matches!(event, EngineEvent::Progress(_))));
+        }
     }
 
     #[tokio::test]

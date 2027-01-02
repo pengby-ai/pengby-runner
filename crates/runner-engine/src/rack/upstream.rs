@@ -147,8 +147,10 @@ pub(super) struct UpstreamSession {
 impl UpstreamSession {
     /// `process` is the worker, if it was started for this session.
     pub fn new(upstream: Upstream, model: ServedModel, slots: u32, process: Option<WorkerProcess>) -> Self {
-        // The memory belongs to the worker, which does not say how much it uses.
-        let info = SessionInfo { memory_bytes: 0, context_length: model.max_model_len.unwrap_or(0), slots };
+        // The memory belongs to the worker, which does not say how much it uses. Nor does it say
+        // whether the model can see, but it gets all images.
+        let context_length = model.max_model_len.unwrap_or(0);
+        let info = SessionInfo { memory_bytes: 0, context_length, slots, vision: false };
         let (closed, lost) = (CancellationToken::new(), AtomicBool::new(false));
         Self { upstream, model: model.id, info, closed, process, lost }
     }
@@ -185,6 +187,7 @@ impl ModelSession for UpstreamSession {
         }
         let (path, body) = encode(&self.model, &request)?;
         let (mut turn, stream) = Turn::new(cancel.clone());
+        turn.report_progress(request.progress);
         turn.start_clock();
         // The caller learns about a refusal at once and not in the middle of an answer.
         let response = tokio::select! {
@@ -293,6 +296,9 @@ fn encode_chat(chat: &ChatPrompt, body: &mut Map<String, Value>) {
         if let Some(choice) = &chat.tool_choice {
             body.insert("tool_choice".into(), json!(choice));
         }
+        if !chat.parallel_tool_calls {
+            body.insert("parallel_tool_calls".into(), json!(false));
+        }
     }
     if !chat.variables.is_empty() {
         body.insert("chat_template_kwargs".into(), Value::Object(chat.variables.clone()));
@@ -366,6 +372,9 @@ struct Answer {
     options: Option<ParserOptions>,
     /// Calls by their index: the name and the text of the arguments so far.
     calls: BTreeMap<u32, (String, String)>,
+    /// Not every worker keeps to a limit of one call.
+    single_call: bool,
+    called: bool,
     end: Option<End>,
     usage: Option<Usage>,
     pieces: u64,
@@ -375,12 +384,13 @@ impl Answer {
     fn new(request: &GenerateRequest) -> Self {
         // Without a parser of its own for the model, a worker passes on reasoning and calls as
         // plain text. The runner then reads them like those of its own engines.
-        let tools = match &request.prompt {
-            Prompt::Chat(chat) => chat.tools.iter().map(|tool| tool.function.name.clone()).collect(),
-            _ => Vec::new(),
-        };
-        let options = Some(ParserOptions { tools, ..Default::default() });
-        Self { options, calls: BTreeMap::new(), end: None, usage: None, pieces: 0 }
+        let mut options = ParserOptions::default();
+        if let Prompt::Chat(chat) = &request.prompt {
+            options.expect_calls(&chat.tools, chat.parallel_tool_calls);
+        }
+        let single_call = options.single_call;
+        let (options, calls) = (Some(options), BTreeMap::new());
+        Self { options, calls, single_call, called: false, end: None, usage: None, pieces: 0 }
     }
 
     async fn read(&mut self, response: Response, turn: &mut Turn) -> Result<()> {
@@ -465,7 +475,11 @@ impl Answer {
 
     fn send_calls(&mut self, turn: &mut Turn) {
         for (name, arguments) in std::mem::take(&mut self.calls).into_values() {
+            if self.single_call && self.called {
+                break;
+            }
             let parsed = if arguments.trim().is_empty() { Ok(Map::new()) } else { serde_json::from_str(&arguments) };
+            self.called |= parsed.is_ok();
             turn.event(match parsed {
                 Ok(parsed) => EngineEvent::ToolCall(ToolInvocation::new(name, parsed)),
                 // Never drop output: what cannot be read as a call is shown as it was written.
@@ -533,6 +547,22 @@ mod tests {
         {
             assert!(Upstream::new(url, None).is_err(), "{url}");
         }
+    }
+
+    #[test]
+    fn a_worker_learns_that_only_one_call_is_wanted() {
+        let sent = |extra: Value| {
+            let mut body = json!({"model": "m", "messages": [{"role": "user", "content": "U"}]});
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let request = GenerateRequest::from_chat(&serde_json::from_value(body).unwrap()).unwrap();
+            encode("m", &request).unwrap().1.get("parallel_tool_calls").cloned()
+        };
+        let tools = json!([{"type": "function", "function": {"name": "f"}}]);
+        assert_eq!(sent(json!({"tools": tools, "parallel_tool_calls": false})), Some(json!(false)));
+        assert_eq!(sent(json!({"tools": tools, "parallel_tool_calls": true})), None);
+        assert_eq!(sent(json!({"tools": tools})), None);
+        // Workers refuse the setting without tools.
+        assert_eq!(sent(json!({"parallel_tool_calls": false})), None);
     }
 
     #[test]

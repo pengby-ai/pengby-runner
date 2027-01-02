@@ -37,6 +37,10 @@ impl Needs {
         let head_size = number("embedding_length").unwrap_or(0) / heads;
         let key = number("attention.key_length").unwrap_or(head_size);
         let value = number("attention.value_length").unwrap_or(head_size);
+        // In a hybrid model only every n-th layer looks back at all tokens. The others have a
+        // state of a fixed size, however long the context is.
+        let interval = number("full_attention_interval").filter(|interval| *interval > 1);
+        let attention_layers = interval.map_or(layers, |interval| (layers / interval).max(1));
         let bits = match precision {
             KvPrecision::F16 => 16.0,
             // Blocks of 32 values have a scale of 16 bits.
@@ -46,7 +50,7 @@ impl Needs {
         Self {
             model_bytes,
             layers: u32::try_from(layers).unwrap_or(u32::MAX),
-            token_bytes: ((layers * kv_heads * (key + value)) as f64 * bits / 8.0) as u64,
+            token_bytes: ((attention_layers * kv_heads * (key + value)) as f64 * bits / 8.0) as u64,
             trained_context: header.context_length().unwrap_or(SMALL_CONTEXT).max(1),
             precision,
         }
@@ -138,6 +142,61 @@ mod tests {
             plan(&Needs { token_bytes, precision, ..needs }, Some(gpu), 64 * GB, 2, context, None)
         };
         plan_with(wanted, true, with, needs.model_bytes)
+    }
+
+    /// The header of a model with 64 layers, as a file has it.
+    fn header(architecture: &str, more: &[(&str, u32)]) -> GgufHeader {
+        let text = |out: &mut Vec<u8>, text: &str| {
+            out.extend((text.len() as u64).to_le_bytes());
+            out.extend(text.bytes());
+        };
+        let numbers = [
+            ("block_count", 64),
+            ("context_length", 262_144),
+            ("embedding_length", 5120),
+            ("attention.head_count", 40),
+            ("attention.head_count_kv", 8),
+            ("attention.key_length", 128),
+            ("attention.value_length", 128),
+        ];
+        let numbers: Vec<_> = numbers.iter().chain(more).collect();
+        let mut out = b"GGUF".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        out.extend((1 + numbers.len() as u64).to_le_bytes());
+        text(&mut out, "general.architecture");
+        out.extend(8u32.to_le_bytes());
+        text(&mut out, architecture);
+        for (key, value) in numbers {
+            text(&mut out, &format!("{architecture}.{key}"));
+            out.extend(4u32.to_le_bytes());
+            out.extend(value.to_le_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.gguf");
+        std::fs::write(&path, out).unwrap();
+        GgufHeader::read(&path).unwrap()
+    }
+
+    #[test]
+    fn only_some_layers_of_a_hybrid_model_have_a_cache_that_grows() {
+        let needs = |architecture: &str, more: &[(&str, u32)]| {
+            Needs::new(&header(architecture, more), 17 * GB, KvPrecision::F16)
+        };
+        let dense = needs("qwen3", &[]);
+        assert_eq!((dense.layers, dense.token_bytes), (64, 64 * 8 * 256 * 2));
+        let hybrid = needs("qwen35", &[("full_attention_interval", 4)]);
+        assert_eq!(hybrid, Needs { token_bytes: dense.token_bytes / 4, ..dense });
+        // An interval of one means every layer, and there is always one that looks back.
+        assert_eq!(needs("qwen35", &[("full_attention_interval", 1)]), dense);
+        assert_eq!(needs("qwen35", &[("full_attention_interval", 0)]), dense);
+        assert_eq!(needs("qwen35", &[("full_attention_interval", 100)]).token_bytes, dense.token_bytes / 64);
+
+        // All layers still go to the GPU, and now a long context fits as well.
+        let plan = |needs: &Needs| plan(needs, Some(24 * GB), 64 * GB, 1, None, None);
+        assert_eq!((plan(&dense).context, plan(&dense).gpu_layers), (16_384, 65));
+        assert_eq!((plan(&hybrid).context, plan(&hybrid).gpu_layers), (32_768, 65));
+        assert_eq!(plan(&hybrid).kv_bytes, hybrid.token_bytes * 32_768);
     }
 
     #[test]

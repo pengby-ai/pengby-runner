@@ -108,7 +108,9 @@ async fn execute(cli: Cli) -> Result<ExitCode> {
         Command::Ps => models::loaded(&context).await?,
         Command::Rm { model, format } => models::remove(&context, &model, format).await?,
         Command::Unload { model } => models::unload(&context, &model).await?,
-        Command::Import { path, name, copy } => models::import(&context, &path, name, copy).await?,
+        Command::Import { path, name, mmproj, copy } => {
+            models::import(&context, &path, name, mmproj.as_deref(), copy).await?;
+        }
         Command::Send { model, to } => models::send(&context, &model, &to).await?,
         Command::Status => return info::status(&context).await,
         Command::Hardware => info::hardware(&context),

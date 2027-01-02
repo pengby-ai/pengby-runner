@@ -3,16 +3,28 @@
 use crate::output::{OutputParser, ParserOptions, closing_tag, open_block};
 use crate::request::{ChatPrompt, GenerateRequest, Prompt};
 use crate::{EngineError, Result};
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use runner_mlx::MlxError;
 use runner_mlx::chat::{ChatTemplate, Conversation, Family};
-use runner_protocol::openai::{ChatMessage, Role, ToolChoice, ToolChoiceMode};
+use runner_protocol::openai::{ChatMessage, ContentPart, MessageContent, Role, Tool, ToolChoice, ToolChoiceMode};
 use serde_json::{Map, Value, json};
+
+/// The largest image that is accepted.
+const MAX_IMAGE: usize = 32 << 20;
 
 pub(crate) enum Input {
     Text {
         text: String,
         /// Plain text gets the special tokens the tokenizer adds. A chat template has its own.
         add_special: bool,
+    },
+    /// Text with a marker in the place of each image.
+    Multimodal {
+        text: String,
+        add_special: bool,
+        /// The files, in the order of their markers.
+        images: Vec<Vec<u8>>,
     },
     Tokens(Vec<u32>),
 }
@@ -22,6 +34,20 @@ pub(crate) struct Prepared {
     pub parser: OutputParser,
     /// The engine has to enforce the requested output format.
     pub constrain: bool,
+    /// The call that the model has to make, if the prompt has begun one.
+    pub forced: Option<ForcedCall>,
+}
+
+/// A call that the prompt has begun. An engine that can will hold the model to a correct one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ForcedCall {
+    pub syntax: CallSyntax,
+    /// The tools to choose from.
+    pub tools: Vec<Tool>,
+    /// The start names the tool already. It is the only one then.
+    pub named: bool,
+    /// More calls may follow.
+    pub parallel: bool,
 }
 
 /// Where a chat template looks for the tools of a request.
@@ -35,14 +61,43 @@ enum ToolsIn {
     SystemMessage,
 }
 
-/// How a forced call begins for the template's model family.
+/// How the template's model family writes a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CallSyntax {
-    Json,
+pub(crate) enum CallSyntax {
+    /// `{"name": …, "arguments": {…}}` between two tags, which can be empty.
+    Json { open: &'static str, arguments: &'static str, close: &'static str },
     /// Qwen3.5 / Qwen3.8 / Qwen3-Coder: `<tool_call>\n<function=name>\n<parameter=k>\nv\n</parameter>\n</function>\n</tool_call>`.
     XmlFunction,
     /// Gemma 4: `<|tool_call>call:name{...}<tool_call|>`.
     Gemma,
+}
+
+impl CallSyntax {
+    fn json(template: &ChatTemplate) -> Self {
+        match template.family() {
+            Family::Llama3 if !template.is_built_in() => Self::Json { open: "", arguments: "parameters", close: "" },
+            Family::Mistral if !template.is_built_in() => {
+                Self::Json { open: "[TOOL_CALLS]", arguments: "arguments", close: "" }
+            }
+            _ => Self::Json { open: "<tool_call>\n", arguments: "arguments", close: "\n</tool_call>" },
+        }
+    }
+
+    /// The start of a call, up to the arguments if it names the tool. It ends where a token of the
+    /// model ends as well. Cut anywhere else, the model would continue with something it has
+    /// never seen.
+    pub fn start(self, name: Option<&str>) -> String {
+        match (self, name) {
+            (Self::XmlFunction, Some(name)) => format!("<tool_call>\n<function={name}>\n"),
+            (Self::XmlFunction, None) => "<tool_call>\n".to_owned(),
+            (Self::Gemma, Some(name)) => format!("<|tool_call>call:{name}{{"),
+            (Self::Gemma, None) => "<|tool_call>call:".to_owned(),
+            (Self::Json { open, arguments, .. }, Some(name)) => {
+                format!("{open}{{\"name\": {}, \"{arguments}\": ", json!(name))
+            }
+            (Self::Json { open, .. }, None) => format!("{open}{{\"name\": \""),
+        }
+    }
 }
 
 pub(crate) struct PromptBuilder {
@@ -55,6 +110,8 @@ pub(crate) struct PromptBuilder {
     call_tags: (&'static str, &'static str),
     /// The model labels its output with channels, as gpt-oss does.
     channels: bool,
+    /// What stands for an image in the prompt. `None` if the model cannot see.
+    media_marker: Option<String>,
 }
 
 impl PromptBuilder {
@@ -66,15 +123,23 @@ impl PromptBuilder {
             ("<tool_call>\n", "\n</tool_call>")
         };
         let mut out = Self {
+            call_syntax: CallSyntax::json(&template),
             template,
             tools_in: ToolsIn::Tools,
-            call_syntax: CallSyntax::Json,
             drops_calls: false,
             call_tags,
             channels,
+            media_marker: None,
         };
         out.study_template();
         out
+    }
+
+    /// Accepts images, and puts this text where they belong. Nobody else may know it, or a prompt
+    /// could contain it without an image.
+    pub fn with_media_marker(mut self, marker: Option<String>) -> Self {
+        self.media_marker = marker;
+        self
     }
 
     /// Renders a short conversation with a tool to see what the template does with it. Some take
@@ -174,26 +239,35 @@ impl PromptBuilder {
         // The format is about the answer. A required call takes the place of an answer.
         let constrain =
             request.format.is_some() && !matches!(&request.prompt, Prompt::Chat(chat) if requires_call(chat));
-        let (input, given) = match &request.prompt {
-            Prompt::Tokens(tokens) => (Input::Tokens(tokens.clone()), String::new()),
-            Prompt::Text(text) => (Input::Text { text: text.clone(), add_special: true }, String::new()),
+        let (input, given, forced) = match &request.prompt {
+            Prompt::Tokens(tokens) => (Input::Tokens(tokens.clone()), String::new(), None),
+            Prompt::Text(text) => (Input::Text { text: text.clone(), add_special: true }, String::new(), None),
             Prompt::Chat(chat) => {
-                let (text, given) = self.render(chat, constrain, &mut options)?;
-                (Input::Text { text, add_special: false }, given)
+                let mut images = Vec::new();
+                let (text, given, forced) = self.render(chat, constrain, &mut options, &mut images)?;
+                let input = if images.is_empty() {
+                    Input::Text { text, add_special: false }
+                } else {
+                    Input::Multimodal { text, add_special: false, images }
+                };
+                (input, given, forced)
             }
         };
         let mut parser = OutputParser::new(options);
         // Output that was written for the model still belongs to its answer.
-        let early = parser.push(&given);
-        debug_assert!(early.is_empty(), "it is only the start of something");
-        Ok(Prepared { input, parser, constrain })
+        parser.begin_with(&given);
+        Ok(Prepared { input, parser, constrain, forced })
     }
 
-    /// Returns the prompt, and the part of it that already belongs to the answer.
-    fn render(&self, chat: &ChatPrompt, json_only: bool, options: &mut ParserOptions) -> Result<(String, String)> {
-        if chat.messages.iter().any(|m| m.content.as_ref().is_some_and(|c| c.has_media())) {
-            return Err(EngineError::InvalidRequest("images and audio are not supported by this engine".into()));
-        }
+    /// Returns the prompt, the part of it that already belongs to the answer, and the call that
+    /// this part begins.
+    fn render(
+        &self,
+        chat: &ChatPrompt,
+        json_only: bool,
+        options: &mut ParserOptions,
+        images: &mut Vec<Vec<u8>>,
+    ) -> Result<(String, String, Option<ForcedCall>)> {
         let wanted = match &chat.tool_choice {
             Some(ToolChoice::Named(named)) => Some(named.function.name.as_str()),
             _ => None,
@@ -211,21 +285,37 @@ impl PromptBuilder {
             return Err(EngineError::InvalidRequest("`tool_choice` asks for a tool that was not given".into()));
         }
 
-        let messages: Vec<Value> = chat.messages.iter().map(|m| self.message(m)).collect();
+        let messages = chat.messages.iter().map(|m| self.message(m, images)).collect::<Result<Vec<Value>>>()?;
         let described: Vec<Value> = tools.iter().map(|tool| json!(tool)).collect();
-        let mut text = self.render_text(&messages, &described, &chat.variables).map_err(|error| match error {
+        let mut text = self.render_text(&messages, &described, &chat.variables);
+        // For some models the most that one can ask for has another name.
+        if chat.effort.as_deref() == Some("high")
+            && matches!(&text, Err(MlxError::Template(reason)) if reason.contains("Unexpected reasoning effort"))
+        {
+            let mut variables = chat.variables.clone();
+            variables.insert("reasoning_effort".into(), json!("xhigh"));
+            // If that is no help either, the caller wants to read about their own word.
+            text = self.render_text(&messages, &described, &variables).or(text);
+        }
+        let mut text = text.map_err(|error| match error {
             MlxError::Template(reason) => EngineError::InvalidRequest(format!("the chat template refused: {reason}")),
             other => EngineError::Runtime(other.to_string()),
         })?;
         options.channels = self.channels;
-        options.tools = tools.iter().map(|tool| tool.function.name.clone()).collect();
+        options.expect_calls(tools.iter().copied(), chat.parallel_tool_calls);
 
         let mut given = String::new();
-        let forced = requires_call(chat) && !self.channels;
+        let forced = (requires_call(chat) && !self.channels).then(|| ForcedCall {
+            syntax: self.call_syntax,
+            tools: tools.iter().map(|tool| (*tool).clone()).collect(),
+            // There is no choice if there is only one.
+            named: wanted.is_some() || tools.len() == 1,
+            parallel: chat.parallel_tool_calls,
+        });
         // Some templates open the block no matter what they are told.
         let unwanted = chat.variables.get("enable_thinking") == Some(&Value::Bool(false));
         if let Some(open) = open_block(&text) {
-            if forced || json_only || unwanted {
+            if forced.is_some() || json_only || unwanted {
                 // None of these leaves room for reasoning, so end the block before it begins.
                 text.truncate(text.trim_end().len());
                 text.push_str(&format!("\n\n{}\n\n", closing_tag(open)));
@@ -233,43 +323,40 @@ impl PromptBuilder {
                 options.open_block = Some(open);
             }
         }
-        if forced {
+        if let Some(forced) = &forced {
             // Write the start of a call. The model can then only complete it.
-            given = self.call_start(wanted);
+            let name = forced.tools.first().filter(|_| forced.named).map(|tool| tool.function.name.as_str());
+            given = forced.syntax.start(name);
         } else if json_only && self.channels {
             given = "<|channel|>final<|message|>".to_owned();
         }
         text.push_str(&given);
-        Ok((text, given))
+        Ok((text, given, forced))
     }
 
-    fn call_start(&self, name: Option<&str>) -> String {
-        match self.call_syntax {
-            CallSyntax::XmlFunction => match name {
-                Some(name) => format!("<tool_call>\n<function={name}>\n"),
-                None => "<tool_call>\n<function=".to_owned(),
-            },
-            CallSyntax::Gemma => match name {
-                Some(name) => format!("<|tool_call>call:{name}{{"),
-                None => "<|tool_call>call:".to_owned(),
-            },
-            CallSyntax::Json => {
-                let (open, arguments) = match self.template.family() {
-                    Family::Llama3 if !self.template.is_built_in() => ("", "parameters"),
-                    Family::Mistral if !self.template.is_built_in() => ("[TOOL_CALLS]", "arguments"),
-                    _ => ("<tool_call>\n", "arguments"),
-                };
-                match name {
-                    Some(name) => format!("{open}{{\"name\": {}, \"{arguments}\": ", json!(name)),
-                    None => format!("{open}{{\"name\": \""),
+    /// The text of a message, with a marker for each image. Templates only get this text: they would
+    /// write tokens of their own for an image, and those already come with what the marker stands for.
+    fn content(&self, content: &MessageContent, images: &mut Vec<Vec<u8>>) -> Result<String> {
+        let MessageContent::Parts(parts) = content else { return Ok(content.plain_text()) };
+        let refused = |reason: &str| Err(EngineError::InvalidRequest(reason.into()));
+        let mut out = String::new();
+        for part in parts {
+            match (part, &self.media_marker) {
+                (ContentPart::Text { text }, _) => out.push_str(text),
+                (ContentPart::InputAudio { .. }, _) => return refused("audio input is not supported by this engine"),
+                (ContentPart::ImageUrl { .. }, None) => return refused("image input is not supported by this model"),
+                (ContentPart::ImageUrl { image_url }, Some(marker)) => {
+                    images.push(image(&image_url.url)?);
+                    out.push_str(marker);
                 }
             }
         }
+        Ok(out)
     }
 
     /// The form of a message that chat templates expect.
-    fn message(&self, message: &ChatMessage) -> Value {
-        let content = message.content.as_ref().map(|c| c.plain_text());
+    fn message(&self, message: &ChatMessage, images: &mut Vec<Vec<u8>>) -> Result<Value> {
+        let content = message.content.as_ref().map(|content| self.content(content, images)).transpose()?;
         let role = if message.role == Role::Developer && !self.channels { Role::System } else { message.role };
         let mut out = json!({"role": role.as_str(), "content": content});
         if let Some(reasoning) = &message.reasoning_content {
@@ -294,7 +381,25 @@ impl PromptBuilder {
                 out[name] = json!(value);
             }
         }
-        out
+        Ok(out)
+    }
+}
+
+/// The file in a data URL. Other addresses are never fetched: that would let callers reach
+/// whatever this computer can reach.
+fn image(url: &str) -> Result<Vec<u8>> {
+    let refused = |reason: &str| EngineError::InvalidRequest(reason.into());
+    let data = url.split_once(',').and_then(|(kind, data)| {
+        let kind = kind.to_ascii_lowercase();
+        (kind.starts_with("data:image/") && kind.ends_with(";base64")).then_some(data)
+    });
+    let data = data.ok_or_else(|| refused("images must be sent as base64 data URLs"))?;
+    let data: Vec<u8> = data.bytes().filter(|byte| !byte.is_ascii_whitespace()).collect();
+    let file = BASE64_STANDARD.decode(data).map_err(|_| refused("an image is not valid base64"))?;
+    match file.len() {
+        0 => Err(refused("an image has no data")),
+        size if size > MAX_IMAGE => Err(refused("an image has more than 32 MiB")),
+        _ => Ok(file),
     }
 }
 
@@ -305,7 +410,7 @@ fn requires_call(chat: &ChatPrompt) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::Piece;
+    use crate::output::{Piece, ToolInvocation};
     use runner_mlx::chat::SpecialTokens;
 
     fn builder(source: Option<&str>, family: Family, channels: bool) -> PromptBuilder {
@@ -320,7 +425,7 @@ mod tests {
 
     fn text(prepared: &Prepared) -> &str {
         match &prepared.input {
-            Input::Text { text, .. } => text,
+            Input::Text { text, .. } | Input::Multimodal { text, .. } => text,
             Input::Tokens(_) => panic!("expected text"),
         }
     }
@@ -424,6 +529,51 @@ mod tests {
         assert_eq!((plain.tools_in, plain.drops_calls), (ToolsIn::Tools, false));
     }
 
+    /// The calls in the output of a model.
+    fn calls(prepared: &mut Prepared, output: &str) -> Vec<ToolInvocation> {
+        let mut out = prepared.parser.push(output);
+        out.extend(prepared.parser.finish());
+        let call = |piece| match piece {
+            Piece::ToolCall(call) => Some(call),
+            _ => None,
+        };
+        out.into_iter().filter_map(call).collect()
+    }
+
+    #[test]
+    fn a_required_call_of_the_only_tool_names_it() {
+        let template = "<function=name><parameter=k>{{ tools | tojson }}";
+        let prepare = |template: &str, body: Value| {
+            builder(Some(template), Family::ChatMl, false).prepare(&request(body)).unwrap()
+        };
+        let one = json!({"tools": [tools()[0]], "tool_choice": "required"});
+        let mut prepared = prepare(template, one.clone());
+        assert!(text(&prepared).ends_with("<tool_call>\n<function=f>\n"), "{}", text(&prepared));
+        let forced = prepared.forced.as_ref().unwrap();
+        assert!(forced.named && forced.parallel && forced.tools.len() == 1);
+        assert_eq!(calls(&mut prepared, "</function>\n</tool_call>")[0].name, "f");
+        assert!(text(&prepare(PRINT, one)).ends_with("<tool_call>\n{\"name\": \"f\", \"arguments\": "));
+        // Nothing is written for a model that may choose.
+        for choice in [json!("auto"), json!("none")] {
+            let prepared = prepare(template, json!({"tools": [tools()[0]], "tool_choice": choice}));
+            assert!(prepared.forced.is_none() && !text(&prepared).contains("<tool_call>"), "{}", text(&prepared));
+        }
+    }
+
+    #[test]
+    fn one_call_is_enough_if_the_request_says_so() {
+        let call = "<tool_call>\n{\"name\": \"f\", \"arguments\": {}}\n</tool_call>";
+        for (parallel, count) in [(json!(null), 2), (json!(true), 2), (json!(false), 1)] {
+            for choice in ["auto", "required"] {
+                let body = json!({"tools": tools(), "tool_choice": choice, "parallel_tool_calls": parallel});
+                let mut prepared = builder(Some(PRINT), Family::ChatMl, false).prepare(&request(body)).unwrap();
+                assert!(prepared.forced.as_ref().is_none_or(|forced| forced.parallel == (count == 2)));
+                let first = if choice == "auto" { call } else { call.split_once("\"name\": \"").unwrap().1 };
+                assert_eq!(calls(&mut prepared, &format!("{first}\n{call}")).len(), count, "{choice} {parallel}");
+            }
+        }
+    }
+
     #[test]
     fn a_required_call_is_started_for_the_model_and_still_parsed() {
         for (family, start) in [
@@ -434,19 +584,19 @@ mod tests {
             let body = json!({"tools": tools(), "tool_choice": "required"});
             let mut prepared = builder(Some(PRINT), family, false).prepare(&request(body)).unwrap();
             assert!(text(&prepared).ends_with(start), "{}", text(&prepared));
-            let mut out = prepared.parser.push("f\", \"parameters\": {\"a\": 1}}");
-            out.extend(prepared.parser.finish());
-            assert!(matches!(&out[..], [Piece::ToolCall(call)] if call.name == "f"), "{out:?}");
+            let out = calls(&mut prepared, "f\", \"parameters\": {\"a\": 1}}");
+            assert!(matches!(&out[..], [call] if call.name == "f"), "{out:?}");
         }
         // XML-function templates (Qwen3.5/3.8/Coder) start `<function=...>` instead of JSON.
         let xml_tpl = "Call tools as <tool_call><function=name><parameter=k>v</parameter></function></tool_call>{{ tools | tojson }}";
         let body = json!({"tools": tools(), "tool_choice": "required"});
         let mut prepared = builder(Some(xml_tpl), Family::ChatMl, false).prepare(&request(body)).unwrap();
-        assert!(text(&prepared).ends_with("<tool_call>\n<function="), "{}", text(&prepared));
-        let mut out = prepared.parser.push("f>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>");
-        out.extend(prepared.parser.finish());
+        // No token may be cut in two, so the name starts with its tag.
+        assert!(text(&prepared).ends_with("<tool_call>\n"), "{}", text(&prepared));
+        let out =
+            calls(&mut prepared, "<function=f>\n<parameter=city>\nTokyo\n</parameter>\n</function>\n</tool_call>");
         assert!(
-            matches!(&out[..], [Piece::ToolCall(call)] if call.name == "f" && call.arguments.get("city") == Some(&json!("Tokyo"))),
+            matches!(&out[..], [call] if call.name == "f" && call.arguments.get("city") == Some(&json!("Tokyo"))),
             "{out:?}"
         );
         // Gemma 4 templates start `<|tool_call>call:`.
@@ -454,10 +604,9 @@ mod tests {
         let body = json!({"tools": tools(), "tool_choice": {"type": "function", "function": {"name": "g"}}});
         let mut prepared = builder(Some(gemma_tpl), Family::ChatMl, false).prepare(&request(body)).unwrap();
         assert!(text(&prepared).ends_with("<|tool_call>call:g{"), "{}", text(&prepared));
-        let mut out = prepared.parser.push("city:<|\"|>Paris<|\"|>}<tool_call|>");
-        out.extend(prepared.parser.finish());
+        let out = calls(&mut prepared, "city:<|\"|>Paris<|\"|>}<tool_call|>");
         assert!(
-            matches!(&out[..], [Piece::ToolCall(call)] if call.name == "g" && call.arguments.get("city") == Some(&json!("Paris"))),
+            matches!(&out[..], [call] if call.name == "g" && call.arguments.get("city") == Some(&json!("Paris"))),
             "{out:?}"
         );
     }
@@ -491,12 +640,201 @@ mod tests {
         assert!(text(&prepared).contains("\"developer\"") && text(&prepared).contains("\"thinking\": \"R\""));
     }
 
+    const MARKER: &str = "<__media_1__>";
+
+    fn seeing(source: &str) -> PromptBuilder {
+        builder(Some(source), Family::ChatMl, false).with_media_marker(Some(MARKER.into()))
+    }
+
+    fn part(text: &str) -> Value {
+        json!({"type": "text", "text": text})
+    }
+
+    fn picture(url: &str) -> Value {
+        json!({"type": "image_url", "image_url": {"url": url}})
+    }
+
+    fn asks(parts: Value) -> GenerateRequest {
+        request(json!({"messages": [{"role": "user", "content": parts}]}))
+    }
+
+    fn refusal(builder: &PromptBuilder, request: &GenerateRequest) -> String {
+        match builder.prepare(request) {
+            Err(EngineError::InvalidRequest(reason)) => reason,
+            other => panic!("not refused: {}", other.is_ok()),
+        }
+    }
+
+    #[test]
+    fn images_leave_a_marker_where_they_were() {
+        let body = json!({"messages": [
+            {"role": "user", "content": [part("a "), picture("data:image/png;base64,AAEC"), part(" b "), picture("DATA:image/jpeg;BASE64,Aw\n ==")]},
+            {"role": "assistant", "content": "c"},
+            {"role": "tool", "tool_call_id": "1", "content": [picture("data:image/webp;base64,BAU="), part("d")]}]});
+        // The template sees nothing but text.
+        let source = "{% for m in messages %}{% if m.content is not string %}{{ raise_exception('no') }}{% endif %}\
+                      [{{ m.content }}]{% endfor %}";
+        let prepared = seeing(source).prepare(&request(body)).unwrap();
+        let Input::Multimodal { text, add_special: false, images } = prepared.input else { panic!("no images") };
+        assert_eq!(text, format!("[a {MARKER} b {MARKER}][c][{MARKER}d]"));
+        assert_eq!(images, [vec![0, 1, 2], vec![3], vec![4, 5]]);
+        // Without an image it is a request like any other.
+        let prepared = seeing(source).prepare(&asks(json!([part("a"), part("b")]))).unwrap();
+        assert!(matches!(prepared.input, Input::Text { text, add_special: false } if text == "[ab]"));
+    }
+
+    #[test]
+    fn only_images_inside_the_request_are_accepted() {
+        let seeing = seeing(TALK);
+        for url in [
+            "https://example.com/cat.png",
+            "http://127.0.0.1/a,b",
+            "file:///etc/hosts",
+            "data:image/png,AAEC",
+            "data:text/plain;base64,AAEC",
+            "AAEC",
+            "",
+        ] {
+            let reason = refusal(&seeing, &asks(json!([picture(url)])));
+            assert_eq!(reason, "images must be sent as base64 data URLs", "{url}");
+        }
+        for data in ["AAE", "A*EC", "AAEC,AAEC"] {
+            let sent = asks(json!([picture(&format!("data:image/png;base64,{data}"))]));
+            assert_eq!(refusal(&seeing, &sent), "an image is not valid base64", "{data}");
+        }
+        assert_eq!(refusal(&seeing, &asks(json!([picture("data:image/png;base64, \n")]))), "an image has no data");
+        let file = |size: usize| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(vec![0; size]));
+        assert_eq!(image(&file(MAX_IMAGE)).unwrap().len(), MAX_IMAGE);
+        assert_eq!(image(&file(MAX_IMAGE + 1)).unwrap_err().to_string(), "an image has more than 32 MiB");
+    }
+
+    const QWEN: &str = include_str!("../../runner-mlx/src/testdata/qwen3.8.jinja");
+
+    fn qwen() -> PromptBuilder {
+        let template = ChatTemplate::new(Some(QWEN), Family::ChatMl, SpecialTokens::default());
+        assert!(!template.is_built_in());
+        PromptBuilder::new(template, |_| false).with_media_marker(Some(MARKER.into()))
+    }
+
+    fn weather() -> Value {
+        let function = |name: &str| {
+            json!({"type": "function", "function": {"name": name, "parameters": {
+                "type": "object", "properties": {"city": {"type": "string"}, "days": {"type": "integer"}}}}})
+        };
+        json!([function("weather"), function("clock")])
+    }
+
+    #[test]
+    fn qwen_gets_tools_calls_and_results_in_its_own_form() {
+        let qwen = qwen();
+        assert_eq!(
+            (qwen.tools_in, qwen.call_syntax, qwen.drops_calls),
+            (ToolsIn::Tools, CallSyntax::XmlFunction, false)
+        );
+        let body = json!({"tools": weather(), "messages": [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "Paris?"},
+            {"role": "assistant", "content": null, "reasoning_content": "Look it up.", "tool_calls": [
+                {"id": "1", "type": "function", "function": {"name": "weather", "arguments": "{\"city\": \"Paris\", \"days\": 2}"}},
+                {"id": "2", "type": "function", "function": {"name": "clock", "arguments": ""}}]},
+            {"role": "tool", "tool_call_id": "1", "content": "sunny"},
+            {"role": "tool", "tool_call_id": "2", "content": "12:00"}]});
+        let mut prepared = qwen.prepare(&request(body)).unwrap();
+        let shown = text(&prepared);
+        assert!(shown.starts_with("<|im_start|>system\nReasoning effort is set to xhigh."), "{shown}");
+        assert!(shown.contains("<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"weather\""), "{shown}");
+        assert!(shown.contains("</IMPORTANT>\n\nBe brief.<|im_end|>\n<|im_start|>user\nParis?<|im_end|>\n"), "{shown}");
+        let rest = "<|im_start|>assistant\n<think>\nLook it up.\n</think>\n\n<tool_call>\n<function=weather>\n\
+                    <parameter=city>\nParis\n</parameter>\n<parameter=days>\n2\n</parameter>\n</function>\n</tool_call>\n\
+                    <tool_call>\n<function=clock>\n</function>\n</tool_call><|im_end|>\n\
+                    <|im_start|>user\n<tool_response>\nsunny\n</tool_response>\n<tool_response>\n12:00\n</tool_response><|im_end|>\n\
+                    <|im_start|>assistant\n<think>\n";
+        assert!(shown.ends_with(rest), "{shown}");
+
+        // The answer starts inside the block that the template has opened.
+        let mut out = prepared
+            .parser
+            .push("Again.\n</think>\n\n<tool_call>\n<function=weather>\n<parameter=city>\nRome\n</parameter>\n");
+        out.extend(prepared.parser.push("<parameter=days>\n3\n</parameter>\n</function>\n</tool_call>"));
+        out.extend(prepared.parser.finish());
+        assert!(matches!(&out[0], Piece::Reasoning(text) if text.starts_with("Again.")), "{out:?}");
+        let Some(Piece::ToolCall(call)) = out.last() else { panic!("no call: {out:?}") };
+        assert_eq!((call.name.as_str(), &call.arguments["city"]), ("weather", &json!("Rome")));
+    }
+
+    #[test]
+    fn qwen_starts_the_call_that_a_request_demands() {
+        let shown = |choice: Value| {
+            let prepared = qwen().prepare(&request(json!({"tools": weather(), "tool_choice": choice}))).unwrap();
+            text(&prepared).to_owned()
+        };
+        let auto = shown(json!("auto"));
+        assert!(auto.ends_with("<|im_start|>assistant\n<think>\n") || auto.ends_with("<think>"), "{auto}");
+        let required = shown(json!("required"));
+        assert!(required.ends_with("<think>\n\n</think>\n\n<tool_call>\n"), "{required}");
+        let named = shown(json!({"type": "function", "function": {"name": "clock"}}));
+        assert!(named.ends_with("<think>\n\n</think>\n\n<tool_call>\n<function=clock>\n"), "{named}");
+        assert!(named.contains("\"clock\"") && !named.contains("\"weather\""), "{named}");
+        assert!(!shown(json!("none")).contains("<tools>"));
+    }
+
+    #[test]
+    fn qwen_reasons_only_if_it_is_asked_to() {
+        let shown = |body: Value| {
+            let prepared = qwen().prepare(&request(body)).unwrap();
+            text(&prepared).to_owned()
+        };
+        let quiet = shown(json!({"chat_template_kwargs": {"enable_thinking": false}}));
+        assert_eq!(quiet, "<|im_start|>user\nU<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
+        assert_eq!(shown(json!({"reasoning_effort": "none"})), quiet);
+        let eager = shown(json!({"chat_template_kwargs": {"enable_thinking": true}}));
+        assert!(eager.starts_with("<|im_start|>system\nReasoning effort is set to xhigh."), "{eager}");
+        assert!(shown(json!({"reasoning_effort": "low"})).contains("Reasoning effort is set to low."));
+        assert!(!shown(json!({"reasoning_effort": "medium"})).contains("Reasoning effort"));
+    }
+
+    #[test]
+    fn a_high_effort_gets_the_name_that_the_template_knows() {
+        let shown = |body: Value| qwen().prepare(&request(body)).map(|prepared| text(&prepared).to_owned());
+        assert_eq!(shown(json!({"reasoning_effort": "high"})).unwrap(), shown(json!({})).unwrap());
+        // Other words are not guessed, and neither is what somebody has set for this very template.
+        for body in [
+            json!({"reasoning_effort": "minimal"}),
+            json!({"chat_template_kwargs": {"reasoning_effort": "high"}}),
+            json!({"reasoning_effort": "high", "chat_template_kwargs": {"reasoning_effort": "high"}}),
+        ] {
+            let error = shown(body).unwrap_err().to_string();
+            assert!(error.contains("Unexpected reasoning effort"), "{error}");
+        }
+        // A template that knows the word gets it.
+        let print = builder(Some("{{ reasoning_effort }}"), Family::ChatMl, false);
+        assert_eq!(text(&print.prepare(&request(json!({"reasoning_effort": "high"}))).unwrap()), "high");
+        // The reason names what the caller has sent.
+        let source = "{{ raise_exception('Unexpected reasoning effort ' ~ reasoning_effort) }}";
+        let never = builder(Some(source), Family::ChatMl, false);
+        let reason = refusal(&never, &request(json!({"reasoning_effort": "high"})));
+        assert_eq!(reason, "the chat template refused: Unexpected reasoning effort high");
+    }
+
+    #[test]
+    fn qwen_sees_the_marker_and_writes_no_tokens_for_an_image() {
+        let parts = json!([part("What is "), picture("data:image/png;base64,AAEC"), part("?")]);
+        let prepared = qwen().prepare(&asks(parts)).unwrap();
+        assert!(matches!(&prepared.input, Input::Multimodal { images, .. } if images[..] == [vec![0, 1, 2]]));
+        let shown = text(&prepared);
+        assert!(shown.contains(&format!("<|im_start|>user\nWhat is {MARKER}?<|im_end|>\n")), "{shown}");
+        assert!(!shown.contains("<|vision_start|>") && !shown.contains("<|image_pad|>"), "{shown}");
+    }
+
     #[test]
     fn media_and_template_errors_are_the_callers_fault() {
-        let image =
-            json!({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}]});
         let plain = builder(Some(PRINT), Family::ChatMl, false);
-        assert!(matches!(plain.prepare(&request(image)), Err(EngineError::InvalidRequest(_))));
+        let image = json!([picture("data:image/png;base64,AAEC")]);
+        assert_eq!(refusal(&plain, &asks(image)), "image input is not supported by this model");
+        let audio = json!([{"type": "input_audio", "input_audio": {"data": "AAEC", "format": "wav"}}]);
+        for builder in [&plain, &seeing(PRINT)] {
+            assert_eq!(refusal(builder, &asks(audio.clone())), "audio input is not supported by this engine");
+        }
         let picky = builder(Some("{{ raise_exception('no') }}"), Family::ChatMl, false);
         let error = picky.prepare(&request(json!({}))).err().unwrap();
         assert_eq!(error.to_string(), "the chat template refused: no");

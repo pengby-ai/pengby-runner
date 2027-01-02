@@ -18,6 +18,8 @@ pub(crate) struct Problem {
     pub status: StatusCode,
     pub message: String,
     pub code: Option<&'static str>,
+    /// How long a prompt is that does not fit, and how much does.
+    pub overflow: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +43,7 @@ impl Dialect {
 
 impl Problem {
     pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self { status, message: message.into(), code: None }
+        Self { status, message: message.into(), code: None, overflow: None }
     }
 
     pub fn bad(message: impl Into<String>) -> Self {
@@ -67,6 +69,8 @@ impl Problem {
                 kind: Some(kind.into()),
                 param: None,
                 code: self.code.map(Into::into),
+                n_prompt_tokens: self.overflow.map(|(prompt, _)| prompt),
+                n_ctx: self.overflow.map(|(_, limit)| limit),
             },
         }
     }
@@ -120,7 +124,11 @@ impl From<EngineError> for Problem {
             E::Runtime(_) => (500, None),
         };
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        Self { status, message: error.to_string(), code }
+        let overflow = match &error {
+            E::ContextOverflow { prompt, limit } => Some((*prompt as u64, *limit as u64)),
+            _ => None,
+        };
+        Self { code, overflow, ..Self::new(status, error.to_string()) }
     }
 }
 
@@ -143,7 +151,7 @@ impl From<StoreError> for Problem {
             _ => 500,
         };
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        Self { status, message: error.to_string(), code }
+        Self { code, ..Self::new(status, error.to_string()) }
     }
 }
 
