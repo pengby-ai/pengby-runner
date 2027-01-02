@@ -1889,7 +1889,7 @@ dependencies = [
 
 [[package]]
 name = "pengby-runner"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "anstream",
  "anstyle",
@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "runner-cache"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "hex",
  "runner-hardware",
@@ -2315,7 +2315,7 @@ dependencies = [
 
 [[package]]
 name = "runner-cluster"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "async-trait",
  "axum",
@@ -2354,7 +2354,7 @@ dependencies = [
 
 [[package]]
 name = "runner-engine"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "async-trait",
  "axum",
@@ -2381,7 +2381,7 @@ dependencies = [
 
 [[package]]
 name = "runner-hardware"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "libc",
  "runner-protocol",
@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "runner-mlx"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "chrono",
  "minijinja",
@@ -2409,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "runner-protocol"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "serde",
  "serde_json",
@@ -2417,7 +2417,7 @@ dependencies = [
 
 [[package]]
 name = "runner-server"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "async-trait",
  "axum",
@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "runner-store"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "futures-util",
  "hex",
